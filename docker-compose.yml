@@ -1,0 +1,13 @@
+services:
+  clash-eye:
+    build: .
+    image: clash-eye:latest
+    container_name: clash-eye
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    environment:
+      - TZ=Asia/Shanghai
+      - CLASH_EYE_CONFIG=/data/config.toml
+    volumes:
+      - /volume1/docker/clash-eye:/data

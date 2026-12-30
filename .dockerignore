@@ -1,0 +1,12 @@
+/target
+/data
+config.toml
+*.db
+*.db-wal
+*.db-shm
+.session_secret
+web/node_modules
+web/dist
+.git
+.env
+.env.*

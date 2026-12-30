@@ -1,0 +1,21 @@
+[server]
+listen = "0.0.0.0:8090"
+password = "change-me-strong-password"
+session_secret = ""
+
+[mihomo]
+api_url = "http://192.168.1.1:9090"
+secret = "your-mihomo-secret"
+provider_sync_secs = 300
+
+[storage]
+# Docker 容器默认挂载 /data，本机直接运行可改为 "./data/clash-eye.db"
+db_path = "/data/clash-eye.db"
+retention_days = 180
+max_db_size_mb = 8192
+flush_interval_secs = 5
+
+[alert]
+new_domain_window_hours = 168
+upload_threshold_mb = 5
+warmup_hours = 24
