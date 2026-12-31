@@ -1,3 +1,4 @@
+use std::mem::size_of;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -5,7 +6,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, Theme, ThemeMode,
-    WindowExt as _,
+    TitleBar, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -15,10 +16,14 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     App, AppContext as _, AsyncApp, Bounds, Context, Entity, Image, ImageFormat, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, WindowBounds,
-    WindowOptions, div, img, prelude::FluentBuilder as _, px, size,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, div, img, prelude::FluentBuilder as _, px, size,
 };
 use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Graphics::Dwm::{
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    DwmSetWindowAttribute,
+};
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GetWindowThreadProcessId, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow,
@@ -35,6 +40,7 @@ use crate::socket_collector::{CollectorTelemetry, verify_and_push_once};
 
 const BRAND_ICON_LIGHT_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
 const BRAND_ICON_DARK_PNG: &[u8] = include_bytes!("../assets/icon-dark-256.png");
+static THEME_BOOTSTRAPPED: AtomicBool = AtomicBool::new(false);
 
 fn brand_icon_image(is_dark: bool) -> Arc<Image> {
     static LIGHT_IMG: OnceLock<Arc<Image>> = OnceLock::new();
@@ -61,25 +67,29 @@ fn brand_icon_image(is_dark: bool) -> Arc<Image> {
     }
 }
 
-/// 构造紧凑 `shadcn/ui` 风格设置小窗参数（`424 × 436`）。
+/// 构造统一自绘主题标题栏的紧凑 `shadcn/ui` 设置小窗参数（`364 × 318`）。
 pub fn build_agent_window_options(cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(424.), px(436.)),
+            size(px(364.), px(318.)),
             cx,
         ))),
-        window_min_size: Some(size(px(396.), px(424.))),
+        window_min_size: Some(size(px(364.), px(318.))),
+        titlebar: Some(TitlebarOptions {
+            title: Some("clash-eye Agent".into()),
+            ..TitleBar::title_bar_options()
+        }),
         is_movable: true,
         is_resizable: false,
         focus: true,
         show: true,
         app_id: Some("com.clasheye.agent".to_string()),
-        ..WindowOptions::default()
+        ..TitleBar::window_options()
     }
 }
 
-/// 查找当前进程所属的 GPUI 原生窗口句柄，用于关闭时隐藏到托盘以及从托盘毫秒级唤醒。
+/// 查找当前进程所属的 GPUI 原生窗口句柄。
 fn find_own_gpui_hwnd() -> Option<HWND> {
     unsafe {
         let class_name: Vec<u16> = "Zed::Window\0".encode_utf16().collect();
@@ -97,6 +107,29 @@ fn find_own_gpui_hwnd() -> Option<HWND> {
             }
             prev = hwnd;
         }
+    }
+}
+
+/// 同步 Windows 10/11 DWM 沉浸式暗色边框与原生圆角属性。
+fn sync_win32_dwm_theme(is_dark: bool) {
+    let Some(hwnd) = find_own_gpui_hwnd() else {
+        return;
+    };
+    let dark_flag: i32 = if is_dark { 1 } else { 0 };
+    let corner_pref: u32 = DWMWCP_ROUND as u32;
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            &dark_flag as *const i32 as *const _,
+            size_of::<i32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            &corner_pref as *const u32 as *const _,
+            size_of::<u32>() as u32,
+        );
     }
 }
 
@@ -133,7 +166,7 @@ pub struct AgentRuntimeContext {
     pub allow_quit_flag: Arc<AtomicBool>,
 }
 
-/// `clash-eye` Windows 极简连接与服务配置小窗（`shadcn/ui` 风格）。
+/// `clash-eye` Windows 极简连接与服务配置小窗（`shadcn/ui` 标准控件紧凑布局）。
 pub struct AgentWindowView {
     runtime: AgentRuntimeContext,
     server_url_input: Entity<InputState>,
@@ -154,6 +187,11 @@ impl AgentWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        if !THEME_BOOTSTRAPPED.swap(true, Ordering::Relaxed) {
+            Theme::sync_system_appearance(Some(window), cx);
+        }
+        sync_win32_dwm_theme(cx.theme().is_dark());
+
         let current_cfg = runtime
             .shared_settings
             .read()
@@ -168,7 +206,7 @@ impl AgentWindowView {
         let token_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
-                .placeholder("输入 clash-eye 访问密码")
+                .placeholder("访问密码")
                 .default_value(current_cfg.token.clone())
         });
         let source_ip_input = cx.new(|cx| {
@@ -205,16 +243,22 @@ impl AgentWindowView {
             .map(|guard| guard.clone())
             .unwrap_or_default();
 
-        let subscriptions = [&server_url_input, &token_input, &source_ip_input]
-            .into_iter()
-            .map(|input| {
-                cx.subscribe_in(input, window, |this, _, event, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.on_save_and_test(window, cx);
-                    }
+        let mut subscriptions: Vec<Subscription> =
+            [&server_url_input, &token_input, &source_ip_input]
+                .into_iter()
+                .map(|input| {
+                    cx.subscribe_in(input, window, |this, _, event, window, cx| {
+                        if matches!(event, InputEvent::PressEnter { .. }) {
+                            this.on_save_and_test(window, cx);
+                        }
+                    })
                 })
-            })
-            .collect();
+                .collect();
+        subscriptions.push(cx.observe_window_appearance(window, |_, window, cx| {
+            Theme::sync_system_appearance(Some(window), cx);
+            sync_win32_dwm_theme(cx.theme().is_dark());
+            cx.notify();
+        }));
 
         let view = Self {
             runtime,
@@ -424,6 +468,7 @@ impl AgentWindowView {
         window.open_alert_dialog(cx, move |alert, _, _| {
             let entity_for_ok = entity.clone();
             alert
+                .width(px(324.))
                 .centered()
                 .title("卸载后台服务？")
                 .description("卸载后开机将不再自动上报本机进程，本地连接配置会保留。")
@@ -442,32 +487,26 @@ impl AgentWindowView {
         });
     }
 
-    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
         let status_tag = match self.service_status {
-            ServiceStatusKind::Running => Tag::success().small().outline().child("服务运行中"),
-            ServiceStatusKind::Transitioning => Tag::warning().small().outline().child("切换中"),
-            ServiceStatusKind::Stopped => Tag::secondary().small().outline().child("服务已停止"),
-            ServiceStatusKind::NotInstalled => {
-                Tag::secondary().small().outline().child("托盘运行中")
-            }
+            ServiceStatusKind::Running => Tag::success().outline().child("服务运行中"),
+            ServiceStatusKind::Transitioning => Tag::warning().outline().child("切换中"),
+            ServiceStatusKind::Stopped => Tag::secondary().outline().child("服务已停止"),
+            ServiceStatusKind::NotInstalled => Tag::secondary().outline().child("托盘运行中"),
         };
 
-        h_flex()
-            .justify_between()
-            .px_5()
-            .py_3()
-            .border_b_1()
-            .border_color(cx.theme().border)
+        TitleBar::new()
             .child(
                 h_flex()
                     .gap_2()
-                    .child(img(brand_icon_image(is_dark)).size_5())
-                    .child(div().text_sm().font_semibold().child("clash-eye Agent")),
+                    .child(img(brand_icon_image(is_dark)).size_4())
+                    .child(div().text_xs().font_semibold().child("clash-eye Agent")),
             )
             .child(
                 h_flex()
-                    .gap_1p5()
+                    .gap_1()
+                    .pr_1()
                     .child(status_tag)
                     .child(
                         Button::new("toggle-theme")
@@ -479,13 +518,14 @@ impl AgentWindowView {
                                 IconName::Moon
                             })
                             .tooltip(if is_dark { "浅色主题" } else { "深色主题" })
-                            .on_click(|_, _, cx| {
+                            .on_click(|_, window, cx| {
                                 let next = if cx.theme().is_dark() {
                                     ThemeMode::Light
                                 } else {
                                     ThemeMode::Dark
                                 };
-                                Theme::change(next, None, cx);
+                                Theme::change(next, Some(window), cx);
+                                sync_win32_dwm_theme(next.is_dark());
                             }),
                     ),
             )
@@ -493,192 +533,142 @@ impl AgentWindowView {
 
     fn render_body(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let svc_state = self.service_status;
-        let svc_subtitle = match svc_state {
-            ServiceStatusKind::Running => "开机自启 · SYSTEM 全权限采集中",
-            ServiceStatusKind::Stopped => "已安装服务，当前处于停止状态",
-            ServiceStatusKind::Transitioning => "正在同步服务状态…",
-            ServiceStatusKind::NotInstalled => "开机静默自启，支持全权限进程溯源",
-        };
 
         v_flex()
             .flex_1()
-            .px_5()
-            .py_4()
-            .gap_3p5()
+            .px_4()
+            .py_3()
+            .gap_2p5()
             .child(
-                v_flex()
-                    .gap_3()
+                h_flex()
+                    .gap_2p5()
+                    .child(div().w(px(60.)).flex_shrink_0().text_sm().child("服务地址"))
                     .child(
-                        v_flex()
-                            .gap_1p5()
-                            .child(div().text_xs().font_medium().child("服务地址"))
+                        div()
+                            .flex_1()
+                            .child(Input::new(&self.server_url_input).cleanable(true)),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_2p5()
+                    .child(div().w(px(60.)).flex_shrink_0().text_sm().child("访问密钥"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(Input::new(&self.token_input).mask_toggle()),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_2p5()
+                    .child(div().w(px(60.)).flex_shrink_0().text_sm().child("本机 IP"))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .gap_2()
                             .child(
-                                Input::new(&self.server_url_input)
-                                    .small()
-                                    .cleanable(true),
-                            ),
-                    )
-                    .child(
-                        v_flex()
-                            .gap_1p5()
-                            .child(div().text_xs().font_medium().child("访问密钥"))
-                            .child(Input::new(&self.token_input).small().mask_toggle()),
-                    )
-                    .child(
-                        v_flex()
-                            .gap_1p5()
-                            .child(div().text_xs().font_medium().child("本机 IP"))
+                                div()
+                                    .flex_1()
+                                    .child(Input::new(&self.source_ip_input).cleanable(true)),
+                            )
                             .child(
-                                h_flex()
-                                    .gap_2()
-                                    .child(
-                                        div().flex_1().child(
-                                            Input::new(&self.source_ip_input)
-                                                .small()
-                                                .cleanable(true),
-                                        ),
-                                    )
-                                    .child(
-                                        Button::new("detect-lan-ip")
-                                            .outline()
-                                            .small()
-                                            .label("自动识别")
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.on_detect_ip(window, cx);
-                                            })),
-                                    ),
+                                Button::new("detect-lan-ip")
+                                    .outline()
+                                    .label("自动识别")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.on_detect_ip(window, cx);
+                                    })),
                             ),
                     ),
             )
             .child(div().h(px(1.)).w_full().bg(cx.theme().border))
             .child(
-                v_flex()
-                    .gap_3()
+                h_flex()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child("后台服务"))
                     .child(
-                        h_flex()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_0p5()
-                                    .child(div().text_xs().font_medium().child("Windows 后台服务"))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(svc_subtitle),
-                                    ),
-                            )
-                            .child(
-                                h_flex()
-                                    .gap_1p5()
-                                    .map(|row| match svc_state {
-                                        ServiceStatusKind::NotInstalled => row.child(
-                                            Button::new("install-service-btn")
-                                                .outline()
-                                                .small()
-                                                .loading(self.is_service_busy)
-                                                .label("安装服务")
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.trigger_service_op(
-                                                        ServiceOp::Install,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                })),
-                                        ),
-                                        ServiceStatusKind::Stopped => row
-                                            .child(
-                                                Button::new("start-service-btn")
-                                                    .outline()
-                                                    .small()
-                                                    .loading(self.is_service_busy)
-                                                    .label("启动")
-                                                    .on_click(cx.listener(|this, _, window, cx| {
-                                                        this.trigger_service_op(
-                                                            ServiceOp::Start,
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    })),
-                                            )
-                                            .child(
-                                                Button::new("uninstall-service-btn")
-                                                    .danger()
-                                                    .ghost()
-                                                    .small()
-                                                    .disabled(self.is_service_busy)
-                                                    .label("卸载…")
-                                                    .on_click(cx.listener(|this, _, window, cx| {
-                                                        this.confirm_uninstall_service(window, cx);
-                                                    })),
-                                            ),
-                                        ServiceStatusKind::Running
-                                        | ServiceStatusKind::Transitioning => row
-                                            .child(
-                                                Button::new("restart-service-btn")
-                                                    .outline()
-                                                    .small()
-                                                    .loading(self.is_service_busy)
-                                                    .label("重启")
-                                                    .on_click(cx.listener(|this, _, window, cx| {
-                                                        this.trigger_service_op(
-                                                            ServiceOp::Restart,
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    })),
-                                            )
-                                            .child(
-                                                Button::new("stop-service-btn")
-                                                    .outline()
-                                                    .small()
-                                                    .disabled(self.is_service_busy)
-                                                    .label("停止")
-                                                    .on_click(cx.listener(|this, _, window, cx| {
-                                                        this.trigger_service_op(
-                                                            ServiceOp::Stop,
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    })),
-                                            )
-                                            .child(
-                                                Button::new("uninstall-service-btn")
-                                                    .danger()
-                                                    .ghost()
-                                                    .small()
-                                                    .disabled(self.is_service_busy)
-                                                    .label("卸载…")
-                                                    .on_click(cx.listener(|this, _, window, cx| {
-                                                        this.confirm_uninstall_service(window, cx);
-                                                    })),
-                                            ),
-                                    }),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_medium()
-                                    .child("关闭窗口时隐藏到系统托盘"),
-                            )
-                            .child(
-                                Switch::new("close-to-tray-switch")
-                                    .small()
-                                    .checked(self.close_to_tray)
-                                    .on_change(cx.listener(|this, checked: &bool, _, cx| {
-                                        this.close_to_tray = *checked;
-                                        let _ = this.persist_current_form(cx);
-                                        cx.notify();
+                        h_flex().gap_2().map(|row| match svc_state {
+                            ServiceStatusKind::NotInstalled => row.child(
+                                Button::new("install-service-btn")
+                                    .outline()
+                                    .loading(self.is_service_busy)
+                                    .label("安装服务")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.trigger_service_op(ServiceOp::Install, window, cx);
                                     })),
                             ),
+                            ServiceStatusKind::Stopped => row
+                                .child(
+                                    Button::new("start-service-btn")
+                                        .outline()
+                                        .loading(self.is_service_busy)
+                                        .label("启动")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.trigger_service_op(ServiceOp::Start, window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("uninstall-service-btn")
+                                        .danger()
+                                        .ghost()
+                                        .disabled(self.is_service_busy)
+                                        .label("卸载…")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.confirm_uninstall_service(window, cx);
+                                        })),
+                                ),
+                            ServiceStatusKind::Running | ServiceStatusKind::Transitioning => row
+                                .child(
+                                    Button::new("restart-service-btn")
+                                        .outline()
+                                        .loading(self.is_service_busy)
+                                        .label("重启")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.trigger_service_op(
+                                                ServiceOp::Restart,
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .child(
+                                    Button::new("stop-service-btn")
+                                        .outline()
+                                        .disabled(self.is_service_busy)
+                                        .label("停止")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.trigger_service_op(ServiceOp::Stop, window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("uninstall-service-btn")
+                                        .danger()
+                                        .ghost()
+                                        .disabled(self.is_service_busy)
+                                        .label("卸载…")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.confirm_uninstall_service(window, cx);
+                                        })),
+                                ),
+                        }),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .h_7()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child("关闭时隐藏到托盘"))
+                    .child(
+                        Switch::new("close-to-tray-switch")
+                            .checked(self.close_to_tray)
+                            .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                                this.close_to_tray = *checked;
+                                let _ = this.persist_current_form(cx);
+                                cx.notify();
+                            })),
                     ),
             )
     }
@@ -703,14 +693,15 @@ impl AgentWindowView {
         h_flex()
             .justify_between()
             .gap_3()
-            .px_5()
-            .py_3()
+            .px_4()
+            .py_2p5()
             .border_t_1()
             .border_color(cx.theme().border)
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
+                    .truncate()
                     .text_xs()
                     .text_color(if is_ok {
                         cx.theme().muted_foreground
@@ -722,7 +713,6 @@ impl AgentWindowView {
             .child(
                 Button::new("save-and-test")
                     .primary()
-                    .small()
                     .loading(self.is_testing_conn)
                     .label("保存并测试")
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -738,7 +728,7 @@ impl Render for AgentWindowView {
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(self.render_header(cx))
+            .child(self.render_title_bar(cx))
             .child(self.render_body(cx))
             .child(self.render_footer(cx))
     }
