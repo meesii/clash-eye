@@ -42,19 +42,11 @@ struct TreeEntry {
     parent_pid: u32,
 }
 
-/// 单个本地进程的完整安全取证画像。
+/// 单个本地进程的精炼安全取证画像。
 #[derive(Debug, Clone)]
 pub struct ProcessForensics {
     /// 用于列表展示与 `connection_logs.process_name` 存储的精炼标识（如 `python.exe · sync.py`）。
     pub display_name: String,
-    /// 可执行文件完整路径。
-    pub exe_path: String,
-    /// 完整启动命令行（已去除首尾空白并安全截断）。
-    pub command_line: String,
-    /// 父进程唤醒链（如 `svchost.exe → cmd.exe → python.exe`）。
-    pub parent_chain: String,
-    /// 是否属于脚本解释器或系统宿主进程（Python / Node / PowerShell / CMD / Rundll32 等）。
-    pub is_interpreter: bool,
     /// 多行完整取证文本，写入 `connection_logs.process_path` 供 Web 悬浮提示卡与取证抽屉直接展示。
     pub forensic_report: String,
 }
@@ -89,10 +81,6 @@ impl ProcessInspector {
         if pid == 4 {
             return Some(ProcessForensics {
                 display_name: "System".to_string(),
-                exe_path: "NT Kernel & System".to_string(),
-                command_line: String::new(),
-                parent_chain: String::new(),
-                is_interpreter: false,
                 forensic_report: "进程: System (PID 4)\n路径: NT Kernel & System".to_string(),
             });
         }
@@ -110,10 +98,6 @@ impl ProcessInspector {
             }
             return Some(ProcessForensics {
                 display_name: fallback_entry.exe_name.clone(),
-                exe_path: String::new(),
-                command_line: String::new(),
-                parent_chain,
-                is_interpreter: is_interpreter_exe(&fallback_entry.exe_name),
                 forensic_report: lines.join("\n"),
             });
         }
@@ -168,10 +152,6 @@ impl ProcessInspector {
 
         let info = ProcessForensics {
             display_name,
-            exe_path,
-            command_line,
-            parent_chain,
-            is_interpreter,
             forensic_report,
         };
 

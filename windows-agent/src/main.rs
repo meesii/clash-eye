@@ -22,7 +22,9 @@ use windows_sys::Win32::System::Threading::{
     CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, OpenEventW, SetEvent, WaitForSingleObject,
 };
 
-use crate::agent_window::{AgentRuntimeContext, AgentWindowView, build_agent_window_options};
+use crate::agent_window::{
+    AgentRuntimeContext, AgentWindowView, build_agent_window_options, reveal_and_focus_gpui_window,
+};
 use crate::service_control::{
     ServiceOp, execute_service_op_elevated, perform_service_op_from_gui, query_service_status,
     run_windows_service_dispatcher,
@@ -139,6 +141,7 @@ fn spawn_show_event_listener(tx: mpsc::Sender<TrayCommand>, stop_flag: Arc<Atomi
 }
 
 fn ensure_agent_window_open(runtime: &AgentRuntimeContext, cx: &mut App) {
+    let _ = reveal_and_focus_gpui_window();
     if let Some(existing_window) = cx.windows().first().copied() {
         let _ = existing_window.update(cx, |_, window, _| {
             window.activate_window();

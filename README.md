@@ -1,8 +1,9 @@
 <p align="center">
-  <img src="web/public/logo.png" alt="clash-eye logo" width="96" height="96" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="web/public/logo-dark.svg" />
+    <img src="web/public/logo.svg" alt="clash-eye" height="64" />
+  </picture>
 </p>
-
-<h1 align="center">clash-eye</h1>
 
 <p align="center">
   面向 <strong>OpenWrt / Mihomo（OpenClash）</strong> 的 <strong>7×24 小时内网流量采集与安全审计平台</strong>
@@ -199,10 +200,9 @@ cd windows-agent
 cargo build --release
 ```
 
-编译产物为单文件 `windows-agent\target\release\clash-eye-agent.exe`（无黑框窗口、内嵌多尺寸矢量图标）：
-1. 双击打开 GPUI 配置窗口，填写群晖 `clash-eye` 服务地址与密码，点击「**保存并测试连接**」；
-2. 点击「**安装并启动后台服务**」（自动弹出 Windows UAC 授权注册开机自启 `ClashEyeAgent` 服务），关闭窗口后可驻留系统托盘或完全退出界面交由后台服务 7×24 小时静默上报；
-3. 切换至窗口内「**实时进程嗅探**」标签页可本机实时检视所有出站套接字的进程名、脚本路径、命令行参数与父进程唤醒链。
+编译产物为单文件 `windows-agent\target\release\clash-eye-agent.exe`（无黑框窗口、内嵌 16–256px 18 档多尺寸高清图标）：
+1. 双击打开极简 `shadcn/ui` 风格设置小窗，填写群晖 `clash-eye` 服务地址与访问密钥，点击「**保存并测试**」；
+2. 点击「**安装服务**」（自动弹出 Windows UAC 授权注册开机自启 `ClashEyeAgent` 系统服务），关闭窗口后可隐藏驻留系统托盘或直接退出界面交由后台服务 7×24 小时静默上报。
 
 ---
 
@@ -235,9 +235,9 @@ clash-eye/
 │       ├── lib/               # API 客户端（含内存 SWR 缓存）、格式化工具与强类型契约
 │       └── pages/             # 概览、域名、设备、订阅账单、实时连接五大工作台
 └── windows-agent/
-    ├── assets/                # 多尺寸透明圆角 .ico 与高清品牌图标资源
+    ├── assets/                # 16-256px 多尺寸 Windows 图标与浅/深主题标识资源
     └── src/
-        ├── agent_window.rs    # GPUI (gpui-kit) 配置管理与实时进程嗅探桌面窗口
+        ├── agent_window.rs    # GPUI (gpui-kit) 极简连接与后台服务配置小窗
         ├── tray_host.rs       # 原生 Win32 系统托盘图标与右键快捷服务菜单
         ├── service_control.rs # Windows SCM 系统服务安装/启停/卸载与 UAC 提权执行
         ├── process_inspector.rs # 进程路径、NtQuery 完整命令行、Python 脚本提炼与父进程链

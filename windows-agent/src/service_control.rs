@@ -52,10 +52,6 @@ pub enum ServiceStatusKind {
 }
 
 impl ServiceStatusKind {
-    pub fn is_installed(self) -> bool {
-        !matches!(self, Self::NotInstalled)
-    }
-
     pub fn is_running(self) -> bool {
         matches!(self, Self::Running)
     }

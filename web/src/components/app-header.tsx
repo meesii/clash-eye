@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useId } from 'react';
 import { Bell, LogOut, Moon, Settings, Sun } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -16,46 +16,92 @@ const WORKSPACE_TABS: Array<{ key: WorkspaceTab; label: string }> = [
 ];
 
 /**
- * 渲染 clash-eye 极简几何眼睛雷达黑白品牌标识。
+ * 渲染 clash-eye 品牌六边形折面防护与数据包立方体矢量标志（自适应浅色与深色主题对比度）。
  * @param props 尺寸样式类名。
- * @returns SVG 标识元素。
+ * @returns SVG 品牌标识元素。
  */
 export function EyeBrandMark({ className }: { className?: string }) {
+    const uid = useId().replace(/:/g, '');
     return (
-        <svg
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 64 64"
-            fill="none"
-            role="img"
-            aria-label="clash-eye"
-            className={cn('shrink-0', className)}
-        >
-            <rect x="2" y="2" width="60" height="60" rx="15" className="fill-primary" />
-            <path
-                d="M21 15.5C24.3 12.7 28.0 11.3 32 11.3C36.0 11.3 39.7 12.7 43 15.5"
-                className="stroke-primary-foreground"
-                strokeWidth="3.2"
-                strokeLinecap="round"
-            />
-            <path
-                d="M21 48.5C24.3 51.3 28.0 52.7 32 52.7C36.0 52.7 39.7 51.3 43 48.5"
-                className="stroke-primary-foreground"
-                strokeWidth="3.2"
-                strokeLinecap="round"
-            />
-            <path
-                d="M10.5 32C15.5 23.2 23.2 18.8 32 18.8C40.8 18.8 48.5 23.2 53.5 32C48.5 40.8 40.8 45.2 32 45.2C23.2 45.2 15.5 40.8 10.5 32Z"
-                className="stroke-primary-foreground"
-                strokeWidth="3.3"
-                strokeLinejoin="round"
-            />
-            <circle cx="32" cy="32" r="12.2" className="stroke-primary-foreground" strokeWidth="2.8" />
-            <line x1="32" y1="16.2" x2="32" y2="23.2" className="stroke-primary-foreground" strokeWidth="2.8" strokeLinecap="round" />
-            <line x1="32" y1="40.8" x2="32" y2="47.8" className="stroke-primary-foreground" strokeWidth="2.8" strokeLinecap="round" />
-            <line x1="16.2" y1="32" x2="23.2" y2="32" className="stroke-primary-foreground" strokeWidth="2.8" strokeLinecap="round" />
-            <line x1="40.8" y1="32" x2="47.8" y2="32" className="stroke-primary-foreground" strokeWidth="2.8" strokeLinecap="round" />
-            <circle cx="32" cy="32" r="4.2" className="fill-primary-foreground" />
-        </svg>
+        <>
+            <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 100 100"
+                role="img"
+                aria-label="clash-eye"
+                className={cn('shrink-0 dark:hidden', className)}
+            >
+                <defs>
+                    <linearGradient id={`${uid}-l-base`} gradientUnits="userSpaceOnUse" x1="8" y1="74" x2="92" y2="74">
+                        <stop offset="0%" stopColor="#1022DA" />
+                        <stop offset="50%" stopColor="#104FFF" />
+                        <stop offset="100%" stopColor="#00AAFF" />
+                    </linearGradient>
+                    <linearGradient id={`${uid}-l-top`} gradientUnits="userSpaceOnUse" x1="8" y1="31" x2="64" y2="7">
+                        <stop offset="0%" stopColor="#113DFA" />
+                        <stop offset="100%" stopColor="#00B9FC" />
+                    </linearGradient>
+                    <linearGradient id={`${uid}-l-end`} gradientUnits="userSpaceOnUse" x1="52" y1="24" x2="90" y2="18">
+                        <stop offset="0%" stopColor="#0255DC" />
+                        <stop offset="100%" stopColor="#00ACFC" />
+                    </linearGradient>
+                    <linearGradient id={`${uid}-l-spine`} gradientUnits="userSpaceOnUse" x1="8" y1="69" x2="26" y2="34">
+                        <stop offset="0%" stopColor="#131DD9" />
+                        <stop offset="100%" stopColor="#1614B8" />
+                    </linearGradient>
+                    <linearGradient id={`${uid}-l-core`} gradientUnits="userSpaceOnUse" x1="38" y1="43" x2="53" y2="63">
+                        <stop offset="0%" stopColor="#00CEF6" />
+                        <stop offset="100%" stopColor="#00A5FC" />
+                    </linearGradient>
+                </defs>
+                <path fill={`url(#${uid}-l-base)`} d="M7.5 28.46Q7.5 25.46 10.1 23.96L47.4 2.42Q50 .92 52.6 2.42L90.94 24.56Q92.5 25.46 90.94 26.36L74.5 35.85 50 21.71 25.5 35.85V64.15L50 78.29 74.5 64.15 90.94 73.64Q92.5 74.54 90.94 75.44L52.6 97.58Q50 99.08 47.4 97.58L10.1 76.04Q7.5 74.54 7.5 71.54Z" />
+                <path fill={`url(#${uid}-l-spine)`} d="M7.5 28.46 25.5 35.85V64.15L7.5 71.54Z" />
+                <path fill={`url(#${uid}-l-top)`} d="M7.5 28.46Q7.5 25.46 10.1 23.96L47.4 2.42Q50 .92 52.6 2.42L68.6 11.66 50 21.71 25.5 35.85Z" />
+                <path fill={`url(#${uid}-l-end)`} d="M68.6 11.66 90.94 24.56Q92.5 25.46 90.94 26.36L74.5 35.85 50 21.71Z" />
+                <path fill={`url(#${uid}-l-core)`} d="M50 33.84 64 41.92V58.08L50 66.16 36 58.08V41.92Z" />
+                <path fill="#007EFA" d="M64 41.92V58.08L50 66.16V50Z" />
+                <path fill="#00E5F7" d="M50 33.84 64 41.92 50 50 36 41.92Z" />
+            </svg>
+
+            <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 100 100"
+                role="img"
+                aria-label="clash-eye"
+                className={cn('hidden shrink-0 dark:block', className)}
+            >
+                <defs>
+                    <linearGradient id={`${uid}-d-base`} gradientUnits="userSpaceOnUse" x1="8" y1="74" x2="92" y2="74">
+                        <stop offset="0%" stopColor="#4B62FB" />
+                        <stop offset="50%" stopColor="#2682FF" />
+                        <stop offset="100%" stopColor="#22D2FF" />
+                    </linearGradient>
+                    <linearGradient id={`${uid}-d-top`} gradientUnits="userSpaceOnUse" x1="8" y1="31" x2="64" y2="7">
+                        <stop offset="0%" stopColor="#276FFF" />
+                        <stop offset="100%" stopColor="#18D9FF" />
+                    </linearGradient>
+                    <linearGradient id={`${uid}-d-end`} gradientUnits="userSpaceOnUse" x1="52" y1="24" x2="90" y2="18">
+                        <stop offset="0%" stopColor="#1369EC" />
+                        <stop offset="100%" stopColor="#11BFFF" />
+                    </linearGradient>
+                    <linearGradient id={`${uid}-d-spine`} gradientUnits="userSpaceOnUse" x1="8" y1="69" x2="26" y2="34">
+                        <stop offset="0%" stopColor="#4545EB" />
+                        <stop offset="100%" stopColor="#255DFF" />
+                    </linearGradient>
+                    <linearGradient id={`${uid}-d-core`} gradientUnits="userSpaceOnUse" x1="38" y1="43" x2="53" y2="63">
+                        <stop offset="0%" stopColor="#0DEAF9" />
+                        <stop offset="100%" stopColor="#00B8FF" />
+                    </linearGradient>
+                </defs>
+                <path fill={`url(#${uid}-d-base)`} d="M7.5 28.46Q7.5 25.46 10.1 23.96L47.4 2.42Q50 .92 52.6 2.42L90.94 24.56Q92.5 25.46 90.94 26.36L74.5 35.85 50 21.71 25.5 35.85V64.15L50 78.29 74.5 64.15 90.94 73.64Q92.5 74.54 90.94 75.44L52.6 97.58Q50 99.08 47.4 97.58L10.1 76.04Q7.5 74.54 7.5 71.54Z" />
+                <path fill={`url(#${uid}-d-spine)`} d="M7.5 28.46 25.5 35.85V64.15L7.5 71.54Z" />
+                <path fill={`url(#${uid}-d-top)`} d="M7.5 28.46Q7.5 25.46 10.1 23.96L47.4 2.42Q50 .92 52.6 2.42L68.6 11.66 50 21.71 25.5 35.85Z" />
+                <path fill={`url(#${uid}-d-end)`} d="M68.6 11.66 90.94 24.56Q92.5 25.46 90.94 26.36L74.5 35.85 50 21.71Z" />
+                <path fill={`url(#${uid}-d-core)`} d="M50 33.84 64 41.92V58.08L50 66.16 36 58.08V41.92Z" />
+                <path fill="#4086FF" d="M64 41.92V58.08L50 66.16V50Z" />
+                <path fill="#6EFBFF" d="M50 33.84 64 41.92 50 50 36 41.92Z" />
+            </svg>
+        </>
     );
 }
 

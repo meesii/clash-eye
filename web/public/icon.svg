@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+    <title>clash-eye</title>
+    <defs>
+        <linearGradient id="ce-vault-icon-base" gradientUnits="userSpaceOnUse" x1="8" y1="74" x2="92" y2="74">
+            <stop offset="0%" stop-color="#1022DA" />
+            <stop offset="50%" stop-color="#104FFF" />
+            <stop offset="100%" stop-color="#00AAFF" />
+        </linearGradient>
+        <linearGradient id="ce-vault-icon-top" gradientUnits="userSpaceOnUse" x1="8" y1="31" x2="64" y2="7">
+            <stop offset="0%" stop-color="#113DFA" />
+            <stop offset="100%" stop-color="#00B9FC" />
+        </linearGradient>
+        <linearGradient id="ce-vault-icon-end" gradientUnits="userSpaceOnUse" x1="52" y1="24" x2="90" y2="18">
+            <stop offset="0%" stop-color="#0255DC" />
+            <stop offset="100%" stop-color="#00ACFC" />
+        </linearGradient>
+        <linearGradient id="ce-vault-icon-spine" gradientUnits="userSpaceOnUse" x1="8" y1="69" x2="26" y2="34">
+            <stop offset="0%" stop-color="#131DD9" />
+            <stop offset="100%" stop-color="#1614B8" />
+        </linearGradient>
+        <linearGradient id="ce-vault-icon-core" gradientUnits="userSpaceOnUse" x1="38" y1="43" x2="53" y2="63">
+            <stop offset="0%" stop-color="#00CEF6" />
+            <stop offset="100%" stop-color="#00A5FC" />
+        </linearGradient>
+    </defs>
+    <path fill="url(#ce-vault-icon-base)" d="M7.5 28.46Q7.5 25.46 10.1 23.96L47.4 2.42Q50 .92 52.6 2.42L90.94 24.56Q92.5 25.46 90.94 26.36L74.5 35.85 50 21.71 25.5 35.85V64.15L50 78.29 74.5 64.15 90.94 73.64Q92.5 74.54 90.94 75.44L52.6 97.58Q50 99.08 47.4 97.58L10.1 76.04Q7.5 74.54 7.5 71.54Z" />
+    <path fill="url(#ce-vault-icon-spine)" d="M7.5 28.46 25.5 35.85V64.15L7.5 71.54Z" />
+    <path fill="url(#ce-vault-icon-top)" d="M7.5 28.46Q7.5 25.46 10.1 23.96L47.4 2.42Q50 .92 52.6 2.42L68.6 11.66 50 21.71 25.5 35.85Z" />
+    <path fill="url(#ce-vault-icon-end)" d="M68.6 11.66 90.94 24.56Q92.5 25.46 90.94 26.36L74.5 35.85 50 21.71Z" />
+    <path fill="url(#ce-vault-icon-core)" d="M50 33.84 64 41.92V58.08L50 66.16 36 58.08V41.92Z" />
+    <path fill="#007EFA" d="M64 41.92V58.08L50 66.16V50Z" />
+    <path fill="#00E5F7" d="M50 33.84 64 41.92 50 50 36 41.92Z" />
+</svg>

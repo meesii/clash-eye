@@ -194,7 +194,7 @@ unsafe fn show_tray_context_menu(hwnd: HWND) {
     };
 
     unsafe {
-        let lbl_open = to_wide_nul("打开配置与嗅探窗口");
+        let lbl_open = to_wide_nul("打开设置");
         let lbl_status = to_wide_nul(status_label);
         let _ = AppendMenuW(menu, MF_STRING, MENU_CMD_OPEN_SETTINGS, lbl_open.as_ptr());
         let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, lbl_status.as_ptr());
@@ -222,7 +222,7 @@ unsafe fn show_tray_context_menu(hwnd: HWND) {
         }
 
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, null());
-        let lbl_quit = to_wide_nul("退出托盘程序");
+        let lbl_quit = to_wide_nul("退出");
         let _ = AppendMenuW(menu, MF_STRING, MENU_CMD_QUIT_TRAY, lbl_quit.as_ptr());
 
         let mut pt = POINT { x: 0, y: 0 };

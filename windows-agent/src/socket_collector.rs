@@ -19,14 +19,13 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
 };
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 
-use crate::process_inspector::{ProcessForensics, ProcessInspector};
+use crate::process_inspector::ProcessInspector;
 use crate::settings_store::AgentSettings;
 
 const SCAN_INTERVAL: Duration = Duration::from_millis(150);
 const REPORT_INTERVAL: Duration = Duration::from_secs(2);
 const ACTIVE_REANNOUNCE_SECS: u64 = 30;
 const MAX_BATCH_SIZE: usize = 1000;
-const MAX_RECENT_DISPLAY_ITEMS: usize = 160;
 
 #[derive(Debug, Clone, Serialize)]
 struct AgentSocketsPayload {
@@ -56,33 +55,12 @@ struct AgentSocketsResultData {
     matched: usize,
 }
 
-/// 供 GPUI「实时进程嗅探」面板展示的单条本机出站套接字与进程取证快照。
-#[derive(Debug, Clone)]
-pub struct ObservedSocketEntry {
-    pub protocol: &'static str,
-    pub source_port: u16,
-    pub dst_ip: String,
-    pub dst_port: u16,
-    pub pid: u32,
-    pub display_name: String,
-    pub exe_path: String,
-    pub command_line: String,
-    pub parent_chain: String,
-    pub is_interpreter: bool,
-    pub seen_at_ts: i64,
-}
-
-/// 采集线程向 UI 暴露的只读运行遥测状态。
+/// 采集线程向设置窗口底部状态栏暴露的极简运行状态。
 #[derive(Debug, Clone, Default)]
 pub struct CollectorTelemetry {
-    pub active_socket_count: usize,
-    pub interpreter_socket_count: usize,
-    pub total_pushed_batches: u64,
     pub total_matched_conns: u64,
-    pub last_push_at: Option<i64>,
     pub last_status_ok: bool,
     pub last_status_text: String,
-    pub recent_sockets: Vec<ObservedSocketEntry>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -94,7 +72,9 @@ struct SocketKey {
 
 struct TrackedSocket {
     last_reported_at: Instant,
-    entry: ObservedSocketEntry,
+    dst_ip: String,
+    dst_port: u16,
+    display_name: String,
     forensic_report: String,
 }
 
@@ -102,11 +82,11 @@ struct TrackedSocket {
 pub fn verify_and_push_once(settings: &AgentSettings) -> Result<usize> {
     let base_url = settings.normalized_server_url();
     if base_url.is_empty() {
-        bail!("请先填写 clash-eye 服务地址");
+        bail!("请填写服务地址");
     }
     let token = settings.token.trim();
     if token.is_empty() {
-        bail!("请填写服务端认证密钥");
+        bail!("请填写访问密钥");
     }
 
     let source_ip = settings.resolve_effective_source_ip();
@@ -133,7 +113,7 @@ pub fn verify_and_push_once(settings: &AgentSettings) -> Result<usize> {
 }
 
 /// 启动后台高频套接字增量嗅探与 2 秒批量上报线程。
-/// 当 `push_enabled_flag` 为 `false`（例如 Windows 系统服务已在后台接管上报）时，仅更新本地 UI 嗅探列表而不重复发 HTTP 请求。
+/// 当 `push_enabled_flag` 为 `false`（Windows 后台服务已接管上报）时自动休眠让出，零重复采集开销。
 pub fn spawn_collector_worker(
     shared_settings: Arc<RwLock<AgentSettings>>,
     telemetry: Arc<RwLock<CollectorTelemetry>>,
@@ -146,7 +126,7 @@ pub fn spawn_collector_worker(
             Err(err) => {
                 if let Ok(mut guard) = telemetry.write() {
                     guard.last_status_ok = false;
-                    guard.last_status_text = format!("初始化 HTTP 客户端失败: {err}");
+                    guard.last_status_text = format!("HTTP 初始化失败: {err}");
                 }
                 return;
             }
@@ -156,9 +136,15 @@ pub fn spawn_collector_worker(
         let mut tracked: HashMap<SocketKey, TrackedSocket> = HashMap::with_capacity(256);
         let mut pending_by_port: HashMap<u16, AgentSocketReportItem> = HashMap::with_capacity(128);
         let mut last_report_instant = Instant::now() - REPORT_INTERVAL;
-        let mut last_ui_sync_instant = Instant::now() - Duration::from_secs(2);
 
         while !stop_flag.load(Ordering::Relaxed) {
+            if !push_enabled_flag.load(Ordering::Relaxed) {
+                tracked.clear();
+                pending_by_port.clear();
+                thread::sleep(Duration::from_millis(800));
+                continue;
+            }
+
             let now_instant = Instant::now();
             let now_ts = Utc::now().timestamp();
             let raw_rows = scan_active_ipv4_sockets();
@@ -178,20 +164,20 @@ pub fn spawn_collector_worker(
             for (key, raw) in current_keys {
                 if let Some(existing) = tracked.get_mut(&key) {
                     if !raw.dst_ip.is_empty() && raw.dst_ip != "0.0.0.0" {
-                        existing.entry.dst_ip = raw.dst_ip;
-                        existing.entry.dst_port = raw.dst_port;
+                        existing.dst_ip = raw.dst_ip;
+                        existing.dst_port = raw.dst_port;
                     }
                     if now_instant.saturating_duration_since(existing.last_reported_at)
                         >= Duration::from_secs(ACTIVE_REANNOUNCE_SECS)
                     {
                         existing.last_reported_at = now_instant;
                         pending_by_port.insert(
-                            existing.entry.source_port,
+                            key.source_port,
                             AgentSocketReportItem {
-                                source_port: existing.entry.source_port,
-                                dst_ip: existing.entry.dst_ip.clone(),
-                                dst_port: existing.entry.dst_port,
-                                process_name: existing.entry.display_name.clone(),
+                                source_port: key.source_port,
+                                dst_ip: existing.dst_ip.clone(),
+                                dst_port: existing.dst_port,
+                                process_name: existing.display_name.clone(),
                                 process_path: existing.forensic_report.clone(),
                                 ts: now_ts,
                             },
@@ -204,14 +190,13 @@ pub fn spawn_collector_worker(
                     continue;
                 };
 
-                let observed = build_observed_entry(&raw, &proc_info, now_ts);
                 pending_by_port.insert(
                     raw.source_port,
                     AgentSocketReportItem {
                         source_port: raw.source_port,
-                        dst_ip: raw.dst_ip,
+                        dst_ip: raw.dst_ip.clone(),
                         dst_port: raw.dst_port,
-                        process_name: proc_info.display_name,
+                        process_name: proc_info.display_name.clone(),
                         process_path: proc_info.forensic_report.clone(),
                         ts: now_ts,
                     },
@@ -220,25 +205,17 @@ pub fn spawn_collector_worker(
                     key,
                     TrackedSocket {
                         last_reported_at: now_instant,
-                        entry: observed,
+                        dst_ip: raw.dst_ip,
+                        dst_port: raw.dst_port,
+                        display_name: proc_info.display_name,
                         forensic_report: proc_info.forensic_report,
                     },
                 );
             }
 
-            if now_instant.saturating_duration_since(last_ui_sync_instant)
-                >= Duration::from_millis(600)
-            {
-                last_ui_sync_instant = now_instant;
-                sync_telemetry_snapshot(&tracked, &telemetry);
-            }
-
             if now_instant.saturating_duration_since(last_report_instant) >= REPORT_INTERVAL {
                 last_report_instant = now_instant;
-                let should_push = push_enabled_flag.load(Ordering::Relaxed);
-                if !should_push {
-                    pending_by_port.clear();
-                } else if !pending_by_port.is_empty() {
+                if !pending_by_port.is_empty() {
                     let settings_snap = shared_settings
                         .read()
                         .map(|guard| guard.clone())
@@ -257,21 +234,17 @@ pub fn spawn_collector_worker(
                         match send_report_batch(&client, &base_url, &token, &source_ip, batch) {
                             Ok(matched) => {
                                 if let Ok(mut guard) = telemetry.write() {
-                                    guard.total_pushed_batches =
-                                        guard.total_pushed_batches.saturating_add(1);
                                     guard.total_matched_conns =
                                         guard.total_matched_conns.saturating_add(matched as u64);
-                                    guard.last_push_at = Some(now_ts);
                                     guard.last_status_ok = true;
                                     guard.last_status_text = format!(
-                                        "运行正常 · 累计关联 {} 条连接",
+                                        "已连接 · 累计关联 {} 条",
                                         guard.total_matched_conns
                                     );
                                 }
                             }
                             Err(err) => {
                                 if let Ok(mut guard) = telemetry.write() {
-                                    guard.last_push_at = Some(now_ts);
                                     guard.last_status_ok = false;
                                     guard.last_status_text = format!("上报失败: {err}");
                                 }
@@ -286,53 +259,6 @@ pub fn spawn_collector_worker(
             thread::sleep(SCAN_INTERVAL);
         }
     })
-}
-
-fn sync_telemetry_snapshot(
-    tracked: &HashMap<SocketKey, TrackedSocket>,
-    telemetry: &Arc<RwLock<CollectorTelemetry>>,
-) {
-    let mut list: Vec<ObservedSocketEntry> =
-        tracked.values().map(|item| item.entry.clone()).collect();
-    let interpreter_count = list.iter().filter(|item| item.is_interpreter).count();
-
-    // 脚本解释器（如 python.exe）置顶优先展示，其余按最近发现时间与端口号降序排列。
-    list.sort_by(|left, right| {
-        right
-            .is_interpreter
-            .cmp(&left.is_interpreter)
-            .then_with(|| right.seen_at_ts.cmp(&left.seen_at_ts))
-            .then_with(|| right.source_port.cmp(&left.source_port))
-    });
-    if list.len() > MAX_RECENT_DISPLAY_ITEMS {
-        list.truncate(MAX_RECENT_DISPLAY_ITEMS);
-    }
-
-    if let Ok(mut guard) = telemetry.write() {
-        guard.active_socket_count = tracked.len();
-        guard.interpreter_socket_count = interpreter_count;
-        guard.recent_sockets = list;
-    }
-}
-
-fn build_observed_entry(
-    raw: &RawSocketRow,
-    proc_info: &ProcessForensics,
-    seen_at_ts: i64,
-) -> ObservedSocketEntry {
-    ObservedSocketEntry {
-        protocol: if raw.is_udp { "UDP" } else { "TCP" },
-        source_port: raw.source_port,
-        dst_ip: raw.dst_ip.clone(),
-        dst_port: raw.dst_port,
-        pid: raw.pid,
-        display_name: proc_info.display_name.clone(),
-        exe_path: proc_info.exe_path.clone(),
-        command_line: proc_info.command_line.clone(),
-        parent_chain: proc_info.parent_chain.clone(),
-        is_interpreter: proc_info.is_interpreter,
-        seen_at_ts,
-    }
 }
 
 fn build_http_client() -> Result<Client> {
@@ -385,7 +311,7 @@ struct RawSocketRow {
     pid: u32,
 }
 
-/// 调用 `iphlpapi.dll` 内核表接口快速枚举当前整机所有活跃出站 TCP（含 IPv6 双栈映射 IPv4）与 UDP 套接字（耗时 `< 0.4 ms`）。
+/// 调用 `iphlpapi.dll` 内核表接口快速枚举当前整机所有活跃出站 TCP（含 IPv6 双栈映射 IPv4）与 UDP 套接字。
 fn scan_active_ipv4_sockets() -> Vec<RawSocketRow> {
     let mut results = Vec::with_capacity(256);
     collect_tcp_v4_rows(&mut results);
@@ -549,7 +475,6 @@ fn collect_tcp_v6_mapped_v4_rows(out: &mut Vec<RawSocketRow>) {
             continue;
         }
 
-        // 识别 ::ffff:a.b.c.d IPv4-mapped IPv6 双栈连接
         let Some(remote_v4) = extract_v4_mapped(&row.ucRemoteAddr) else {
             continue;
         };
@@ -649,23 +574,13 @@ mod tests {
     #[test]
     fn scan_sockets_and_inspect_real_processes() {
         let rows = scan_active_ipv4_sockets();
-        assert!(!rows.is_empty(), "本机应至少存在一条活跃 IPv4 套接字");
+        assert!(!rows.is_empty(), "本机应至少存在一条活跃出站套接字");
         let mut inspector = ProcessInspector::new();
-        let mut resolved = 0usize;
-        for row in rows.iter().take(15) {
-            if let Some(info) = inspector.inspect_pid(row.pid) {
-                resolved += 1;
-                println!(
-                    "port={} dst={}:{} pid={} name={} report={}",
-                    row.source_port,
-                    row.dst_ip,
-                    row.dst_port,
-                    row.pid,
-                    info.display_name,
-                    info.forensic_report.replace('\n', " | ")
-                );
-            }
-        }
+        let resolved = rows
+            .iter()
+            .take(15)
+            .filter_map(|row| inspector.inspect_pid(row.pid))
+            .count();
         assert!(resolved > 0, "应至少解析出一个真实进程");
     }
 }
