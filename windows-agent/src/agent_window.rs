@@ -2,32 +2,34 @@ use std::mem::size_of;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, RwLock};
 
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, Theme, ThemeMode,
-    TitleBar, WindowExt as _,
+    ActiveTheme as _, Disableable as _, IconName, StyledExt as _, Theme, ThemeMode, ThemeRegistry,
+    WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
     h_flex,
-    input::{Input, InputEvent, InputState},
+    input::{
+        Input, InputEvent, InputGroup, InputGroupAddon, InputGroupAddonAlignment,
+        InputGroupButton, InputState,
+    },
     switch::Switch,
-    tag::Tag,
     v_flex,
 };
 use gpui_kit::{
-    App, AppContext as _, AsyncApp, Bounds, Context, Entity, Image, ImageFormat, IntoElement,
+    App, AppContext as _, AsyncApp, Bounds, Context, Entity, Hsla, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, div, img, prelude::FluentBuilder as _, px, size,
+    WindowBounds, WindowOptions, div, prelude::FluentBuilder as _, px, size,
 };
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Dwm::{
-    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-    DwmSetWindowAttribute,
+    DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
 };
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetWindowThreadProcessId, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow,
-    ShowWindow,
+    FindWindowExW, GWL_STYLE, GetWindowLongW, GetWindowThreadProcessId, SW_HIDE, SW_RESTORE,
+    SW_SHOW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SetForegroundWindow, SetWindowLongW, SetWindowPos, ShowWindow, WS_MAXIMIZEBOX, WS_THICKFRAME,
 };
 
 use crate::service_control::{
@@ -38,55 +40,49 @@ use crate::settings_store::{
 };
 use crate::socket_collector::{CollectorTelemetry, verify_and_push_once};
 
-const BRAND_ICON_LIGHT_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
-const BRAND_ICON_DARK_PNG: &[u8] = include_bytes!("../assets/icon-dark-256.png");
+const BRAND_THEME_JSON: &str = include_str!("../assets/brand-theme.json");
 static THEME_BOOTSTRAPPED: AtomicBool = AtomicBool::new(false);
 
-fn brand_icon_image(is_dark: bool) -> Arc<Image> {
-    static LIGHT_IMG: OnceLock<Arc<Image>> = OnceLock::new();
-    static DARK_IMG: OnceLock<Arc<Image>> = OnceLock::new();
-
-    if is_dark {
-        DARK_IMG
-            .get_or_init(|| {
-                Arc::new(Image::from_bytes(
-                    ImageFormat::Png,
-                    BRAND_ICON_DARK_PNG.to_vec(),
-                ))
-            })
-            .clone()
-    } else {
-        LIGHT_IMG
-            .get_or_init(|| {
-                Arc::new(Image::from_bytes(
-                    ImageFormat::Png,
-                    BRAND_ICON_LIGHT_PNG.to_vec(),
-                ))
-            })
-            .clone()
-    }
-}
-
-/// 构造统一自绘主题标题栏的紧凑 `shadcn/ui` 设置小窗参数（`364 × 318`）。
+/// 构造保留 Windows 原生标题栏、固定紧凑尺寸且禁止最大化的小窗参数。
 pub fn build_agent_window_options(cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(364.), px(318.)),
+            size(px(396.), px(312.)),
             cx,
         ))),
-        window_min_size: Some(size(px(364.), px(318.))),
+        window_min_size: Some(size(px(396.), px(312.))),
         titlebar: Some(TitlebarOptions {
             title: Some("clash-eye Agent".into()),
-            ..TitleBar::title_bar_options()
+            appears_transparent: false,
+            traffic_light_position: None,
         }),
         is_movable: true,
         is_resizable: false,
         focus: true,
         show: true,
         app_id: Some("com.clasheye.agent".to_string()),
-        ..TitleBar::window_options()
+        ..WindowOptions::default()
     }
+}
+
+fn install_brand_theme(window: &mut Window, cx: &mut App) {
+    let _ = ThemeRegistry::global_mut(cx).load_themes_from_str(BRAND_THEME_JSON);
+    let light = ThemeRegistry::global(cx)
+        .themes()
+        .get("ClashEye Light")
+        .cloned();
+    let dark = ThemeRegistry::global(cx)
+        .themes()
+        .get("ClashEye Dark")
+        .cloned();
+    if let Some(light_cfg) = light {
+        Theme::global_mut(cx).light_theme = light_cfg;
+    }
+    if let Some(dark_cfg) = dark {
+        Theme::global_mut(cx).dark_theme = dark_cfg;
+    }
+    Theme::sync_system_appearance(Some(window), cx);
 }
 
 /// 查找当前进程所属的 GPUI 原生窗口句柄。
@@ -110,14 +106,30 @@ fn find_own_gpui_hwnd() -> Option<HWND> {
     }
 }
 
-/// 同步 Windows 10/11 DWM 沉浸式暗色边框与原生圆角属性。
-fn sync_win32_dwm_theme(is_dark: bool) {
+fn hsla_to_colorref(color: Hsla) -> u32 {
+    let rgb = color.to_rgb();
+    let r = (rgb.r.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let g = (rgb.g.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let b = (rgb.b.clamp(0.0, 1.0) * 255.0).round() as u32;
+    (b << 16) | (g << 8) | r
+}
+
+/// 锁定窗口不可拖拽缩放与禁用双击标题栏最大化，并将原生标题栏颜色与主题实时同步。
+fn sync_native_window_chrome(bg: Hsla, fg: Hsla, is_dark: bool) {
     let Some(hwnd) = find_own_gpui_hwnd() else {
         return;
     };
     let dark_flag: i32 = if is_dark { 1 } else { 0 };
-    let corner_pref: u32 = DWMWCP_ROUND as u32;
+    let caption_color: u32 = hsla_to_colorref(bg);
+    let text_color: u32 = hsla_to_colorref(fg);
+
     unsafe {
+        let style = GetWindowLongW(hwnd, GWL_STYLE);
+        let locked_style = style & !((WS_THICKFRAME | WS_MAXIMIZEBOX) as i32);
+        if locked_style != style {
+            let _ = SetWindowLongW(hwnd, GWL_STYLE, locked_style);
+        }
+
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
@@ -126,9 +138,24 @@ fn sync_win32_dwm_theme(is_dark: bool) {
         );
         let _ = DwmSetWindowAttribute(
             hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
-            &corner_pref as *const u32 as *const _,
+            DWMWA_CAPTION_COLOR as u32,
+            &caption_color as *const u32 as *const _,
             size_of::<u32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TEXT_COLOR as u32,
+            &text_color as *const u32 as *const _,
+            size_of::<u32>() as u32,
+        );
+        let _ = SetWindowPos(
+            hwnd,
+            null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
         );
     }
 }
@@ -166,7 +193,7 @@ pub struct AgentRuntimeContext {
     pub allow_quit_flag: Arc<AtomicBool>,
 }
 
-/// `clash-eye` Windows 极简连接与服务配置小窗（`shadcn/ui` 标准控件紧凑布局）。
+/// `clash-eye` Windows 连接与后台服务配置小窗（品牌蓝灰分层卡片设计）。
 pub struct AgentWindowView {
     runtime: AgentRuntimeContext,
     server_url_input: Entity<InputState>,
@@ -178,6 +205,7 @@ pub struct AgentWindowView {
     is_service_busy: bool,
     feedback_text: Option<(bool, SharedString)>,
     telemetry_snap: CollectorTelemetry,
+    last_synced_dark: Option<bool>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -188,9 +216,8 @@ impl AgentWindowView {
         cx: &mut Context<Self>,
     ) -> Self {
         if !THEME_BOOTSTRAPPED.swap(true, Ordering::Relaxed) {
-            Theme::sync_system_appearance(Some(window), cx);
+            install_brand_theme(window, cx);
         }
-        sync_win32_dwm_theme(cx.theme().is_dark());
 
         let current_cfg = runtime
             .shared_settings
@@ -254,9 +281,9 @@ impl AgentWindowView {
                     })
                 })
                 .collect();
-        subscriptions.push(cx.observe_window_appearance(window, |_, window, cx| {
+        subscriptions.push(cx.observe_window_appearance(window, |this, window, cx| {
             Theme::sync_system_appearance(Some(window), cx);
-            sync_win32_dwm_theme(cx.theme().is_dark());
+            this.last_synced_dark = None;
             cx.notify();
         }));
 
@@ -271,6 +298,7 @@ impl AgentWindowView {
             is_service_busy: false,
             feedback_text: None,
             telemetry_snap: initial_telemetry,
+            last_synced_dark: None,
             _subscriptions: subscriptions,
         };
 
@@ -468,7 +496,7 @@ impl AgentWindowView {
         window.open_alert_dialog(cx, move |alert, _, _| {
             let entity_for_ok = entity.clone();
             alert
-                .width(px(324.))
+                .width(px(336.))
                 .centered()
                 .title("卸载后台服务？")
                 .description("卸载后开机将不再自动上报本机进程，本地连接配置会保留。")
@@ -487,112 +515,117 @@ impl AgentWindowView {
         });
     }
 
-    fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_dark = cx.theme().is_dark();
-        let status_tag = match self.service_status {
-            ServiceStatusKind::Running => Tag::success().outline().child("服务运行中"),
-            ServiceStatusKind::Transitioning => Tag::warning().outline().child("切换中"),
-            ServiceStatusKind::Stopped => Tag::secondary().outline().child("服务已停止"),
-            ServiceStatusKind::NotInstalled => Tag::secondary().outline().child("托盘运行中"),
-        };
-
-        TitleBar::new()
+    fn render_connection_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .p_3()
+            .gap_2p5()
+            .rounded(cx.theme().radius_lg)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().popover)
             .child(
-                h_flex()
-                    .gap_2()
-                    .child(img(brand_icon_image(is_dark)).size_4())
-                    .child(div().text_xs().font_semibold().child("clash-eye Agent")),
+                v_flex()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_medium()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("服务地址"),
+                    )
+                    .child(Input::new(&self.server_url_input).cleanable(true)),
             )
             .child(
                 h_flex()
-                    .gap_1()
-                    .pr_1()
-                    .child(status_tag)
+                    .items_start()
+                    .gap_2p5()
                     .child(
-                        Button::new("toggle-theme")
-                            .ghost()
-                            .small()
-                            .icon(if is_dark {
-                                IconName::Sun
-                            } else {
-                                IconName::Moon
-                            })
-                            .tooltip(if is_dark { "浅色主题" } else { "深色主题" })
-                            .on_click(|_, window, cx| {
-                                let next = if cx.theme().is_dark() {
-                                    ThemeMode::Light
-                                } else {
-                                    ThemeMode::Dark
-                                };
-                                Theme::change(next, Some(window), cx);
-                                sync_win32_dwm_theme(next.is_dark());
-                            }),
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("访问密钥"),
+                            )
+                            .child(Input::new(&self.token_input).mask_toggle()),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("本机 IP"),
+                            )
+                            .child(
+                                InputGroup::new("source-ip-group")
+                                    .bg(cx.theme().input_background())
+                                    .input(Input::new(&self.source_ip_input))
+                                    .addon(
+                                        InputGroupAddon::new("detect-ip-addon")
+                                            .align(InputGroupAddonAlignment::InlineEnd)
+                                            .child(
+                                                InputGroupButton::new("detect-lan-ip")
+                                                    .outline()
+                                                    .label("识别")
+                                                    .tooltip("自动识别本机内网 IP")
+                                                    .on_click(cx.listener(
+                                                        |this, _, window, cx| {
+                                                            this.on_detect_ip(window, cx);
+                                                        },
+                                                    )),
+                                            ),
+                                    ),
+                            ),
                     ),
             )
     }
 
-    fn render_body(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_service_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let svc_state = self.service_status;
+        let (svc_subtitle, svc_color) = match svc_state {
+            ServiceStatusKind::Running => ("运行中 · SYSTEM 全权限采集", cx.theme().success),
+            ServiceStatusKind::Stopped => ("已安装 · 当前已停止", cx.theme().muted_foreground),
+            ServiceStatusKind::Transitioning => {
+                ("正在同步服务状态…", cx.theme().muted_foreground)
+            }
+            ServiceStatusKind::NotInstalled => {
+                ("未安装 · 开机静默自启", cx.theme().muted_foreground)
+            }
+        };
 
         v_flex()
-            .flex_1()
-            .px_4()
-            .py_3()
-            .gap_2p5()
-            .child(
-                h_flex()
-                    .gap_2p5()
-                    .child(div().w(px(60.)).flex_shrink_0().text_sm().child("服务地址"))
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(Input::new(&self.server_url_input).cleanable(true)),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .gap_2p5()
-                    .child(div().w(px(60.)).flex_shrink_0().text_sm().child("访问密钥"))
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(Input::new(&self.token_input).mask_toggle()),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .gap_2p5()
-                    .child(div().w(px(60.)).flex_shrink_0().text_sm().child("本机 IP"))
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .child(Input::new(&self.source_ip_input).cleanable(true)),
-                            )
-                            .child(
-                                Button::new("detect-lan-ip")
-                                    .outline()
-                                    .label("自动识别")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.on_detect_ip(window, cx);
-                                    })),
-                            ),
-                    ),
-            )
-            .child(div().h(px(1.)).w_full().bg(cx.theme().border))
+            .rounded(cx.theme().radius_lg)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().popover)
             .child(
                 h_flex()
                     .justify_between()
-                    .gap_2()
-                    .child(div().text_sm().child("后台服务"))
+                    .gap_3()
+                    .px_3()
+                    .py_2p5()
                     .child(
-                        h_flex().gap_2().map(|row| match svc_state {
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(div().text_xs().font_medium().child("Windows 后台服务"))
+                            .child(div().text_xs().text_color(svc_color).child(svc_subtitle)),
+                    )
+                    .child(
+                        h_flex().gap_1p5().map(|row| match svc_state {
                             ServiceStatusKind::NotInstalled => row.child(
                                 Button::new("install-service-btn")
-                                    .outline()
+                                    .secondary()
                                     .loading(self.is_service_busy)
                                     .label("安装服务")
                                     .on_click(cx.listener(|this, _, window, cx| {
@@ -602,7 +635,7 @@ impl AgentWindowView {
                             ServiceStatusKind::Stopped => row
                                 .child(
                                     Button::new("start-service-btn")
-                                        .outline()
+                                        .secondary()
                                         .loading(self.is_service_busy)
                                         .label("启动")
                                         .on_click(cx.listener(|this, _, window, cx| {
@@ -622,7 +655,7 @@ impl AgentWindowView {
                             ServiceStatusKind::Running | ServiceStatusKind::Transitioning => row
                                 .child(
                                     Button::new("restart-service-btn")
-                                        .outline()
+                                        .secondary()
                                         .loading(self.is_service_busy)
                                         .label("重启")
                                         .on_click(cx.listener(|this, _, window, cx| {
@@ -656,11 +689,23 @@ impl AgentWindowView {
                     ),
             )
             .child(
+                div()
+                    .h(px(1.))
+                    .w_full()
+                    .bg(cx.theme().border.opacity(0.75)),
+            )
+            .child(
                 h_flex()
-                    .h_7()
                     .justify_between()
-                    .gap_2()
-                    .child(div().text_sm().child("关闭时隐藏到托盘"))
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_medium()
+                            .child("关闭窗口时隐藏到系统托盘"),
+                    )
                     .child(
                         Switch::new("close-to-tray-switch")
                             .checked(self.close_to_tray)
@@ -674,62 +719,137 @@ impl AgentWindowView {
     }
 
     fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (is_ok, status_msg): (bool, SharedString) = match &self.feedback_text {
-            Some((ok, msg)) => (*ok, msg.clone()),
-            None => {
-                if self.service_status.is_running() {
-                    (true, "后台服务正在自动上报".into())
-                } else if !self.telemetry_snap.last_status_text.is_empty() {
-                    (
-                        self.telemetry_snap.last_status_ok,
-                        self.telemetry_snap.last_status_text.clone().into(),
-                    )
-                } else {
-                    (true, "等待连接校验".into())
+        let is_dark = cx.theme().is_dark();
+        let (dot_color, text_color, status_msg): (Hsla, Hsla, SharedString) =
+            match &self.feedback_text {
+                Some((true, msg)) => (
+                    cx.theme().success,
+                    cx.theme().muted_foreground,
+                    msg.clone(),
+                ),
+                Some((false, msg)) => (cx.theme().danger, cx.theme().danger, msg.clone()),
+                None => {
+                    if self.service_status.is_running() {
+                        (
+                            cx.theme().success,
+                            cx.theme().muted_foreground,
+                            "后台服务自动上报中".into(),
+                        )
+                    } else if !self.telemetry_snap.last_status_text.is_empty() {
+                        let ok = self.telemetry_snap.last_status_ok;
+                        (
+                            if ok {
+                                cx.theme().success
+                            } else {
+                                cx.theme().danger
+                            },
+                            if ok {
+                                cx.theme().muted_foreground
+                            } else {
+                                cx.theme().danger
+                            },
+                            self.telemetry_snap.last_status_text.clone().into(),
+                        )
+                    } else {
+                        (
+                            cx.theme().muted_foreground.opacity(0.5),
+                            cx.theme().muted_foreground,
+                            "等待连接校验".into(),
+                        )
+                    }
                 }
-            }
-        };
+            };
 
         h_flex()
             .justify_between()
-            .gap_3()
-            .px_4()
-            .py_2p5()
-            .border_t_1()
-            .border_color(cx.theme().border)
+            .gap_2p5()
+            .px_0p5()
             .child(
-                div()
+                h_flex()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .text_color(if is_ok {
-                        cx.theme().muted_foreground
-                    } else {
-                        cx.theme().danger
-                    })
-                    .child(status_msg),
+                    .gap_2()
+                    .child(
+                        div()
+                            .size(px(7.))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(dot_color),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(text_color)
+                            .child(status_msg),
+                    ),
             )
             .child(
-                Button::new("save-and-test")
-                    .primary()
-                    .loading(self.is_testing_conn)
-                    .label("保存并测试")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.on_save_and_test(window, cx);
-                    })),
+                h_flex()
+                    .flex_shrink_0()
+                    .gap_1p5()
+                    .child(
+                        Button::new("toggle-theme")
+                            .ghost()
+                            .icon(if is_dark {
+                                IconName::Sun
+                            } else {
+                                IconName::Moon
+                            })
+                            .tooltip(if is_dark {
+                                "切换浅色主题"
+                            } else {
+                                "切换深色主题"
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let next = if cx.theme().is_dark() {
+                                    ThemeMode::Light
+                                } else {
+                                    ThemeMode::Dark
+                                };
+                                Theme::change(next, Some(window), cx);
+                                this.last_synced_dark = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("save-and-test")
+                            .primary()
+                            .loading(self.is_testing_conn)
+                            .label("保存并测试")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.on_save_and_test(window, cx);
+                            })),
+                    ),
             )
     }
 }
 
 impl Render for AgentWindowView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_dark = cx.theme().is_dark();
+        if self.last_synced_dark != Some(is_dark) {
+            self.last_synced_dark = Some(is_dark);
+            sync_native_window_chrome(
+                cx.theme().background,
+                cx.theme().foreground,
+                is_dark,
+            );
+        }
+
         v_flex()
             .size_full()
+            .justify_between()
+            .px_3p5()
+            .pt_2()
+            .pb_3()
+            .gap_2p5()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(self.render_title_bar(cx))
-            .child(self.render_body(cx))
+            .child(self.render_connection_card(cx))
+            .child(self.render_service_card(cx))
             .child(self.render_footer(cx))
     }
 }
