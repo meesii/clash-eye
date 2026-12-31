@@ -51,11 +51,11 @@ const TRUST_TABS: Array<{ key: DomainTrustFilter; label: string }> = [
 ];
 
 const SORT_OPTIONS: Array<{ key: DomainSortBy; label: string }> = [
+    { key: 'first_seen', label: '按最新域名' },
     { key: 'upload', label: '按上传量' },
     { key: 'download', label: '按下载量' },
     { key: 'upload_ratio', label: '按上/下行比' },
     { key: 'req_count', label: '按请求数' },
-    { key: 'first_seen', label: '按首次出现' },
 ];
 
 interface DomainsPageProps {
@@ -74,7 +74,7 @@ export function DomainsPage({ mutation_tick, on_open_domain, on_mutated }: Domai
     const [trust_filter, set_trust_filter] = useState<DomainTrustFilter>('all');
     const [source_ip, set_source_ip] = useState('__all__');
     const [provider, set_provider] = useState('__all__');
-    const [sort_by, set_sort_by] = useState<DomainSortBy>('upload');
+    const [sort_by, set_sort_by] = useState<DomainSortBy>('first_seen');
     const [order, set_order] = useState<SortOrder>('desc');
     const [page, set_page] = useState(1);
     const [page_size, set_page_size] = useState<20 | 50>(20);
@@ -86,7 +86,7 @@ export function DomainsPage({ mutation_tick, on_open_domain, on_mutated }: Domai
         range: '24h',
         trust: 'all',
         only_new: false,
-        sort_by: 'upload',
+        sort_by: 'first_seen',
         order: 'desc',
         page: 1,
         page_size: 20,
@@ -236,7 +236,7 @@ export function DomainsPage({ mutation_tick, on_open_domain, on_mutated }: Domai
         set_provider('__all__');
         set_search_input('');
         set_applied_search('');
-        set_sort_by('upload');
+        set_sort_by('first_seen');
         set_order('desc');
         set_page(1);
     };

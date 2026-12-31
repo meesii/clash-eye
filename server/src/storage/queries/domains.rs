@@ -491,6 +491,7 @@ pub fn query_domain_detail(
     let first_page = query_paginated_connections_by_col(
         conn,
         geoip,
+        snap,
         "host",
         host,
         ConnLogSort::TimeDesc,

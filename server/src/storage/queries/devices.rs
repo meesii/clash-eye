@@ -177,6 +177,7 @@ pub fn query_device_list(
 pub fn query_device_detail(
     conn: &Connection,
     geoip: &GeoIpService,
+    snapshot: &CollectorSnapshot,
     source_ip: &str,
     range: TimeRange,
     now_ts: i64,
@@ -287,6 +288,7 @@ pub fn query_device_detail(
     let first_page = query_paginated_connections_by_col(
         conn,
         geoip,
+        snapshot,
         "source_ip",
         source_ip,
         ConnLogSort::TimeDesc,

@@ -33,11 +33,11 @@ const INITIAL_VISIBLE_ROWS = 100;
 const VISIBLE_STEP_ROWS = 100;
 
 const LIVE_SORT_OPTIONS: Array<{ key: LiveSortField; label: string }> = [
+    { key: 'started_at', label: '按最新建立' },
     { key: 'upload_bytes', label: '按累计上传' },
     { key: 'upload_speed_bps', label: '按当前上行速率' },
     { key: 'download_bytes', label: '按累计下载' },
     { key: 'download_speed_bps', label: '按当前下行速率' },
-    { key: 'started_at', label: '按最新建立' },
 ];
 
 /**
@@ -348,7 +348,7 @@ export function LivePage({
     const [search_text, set_search_text] = useState(() => {
         return preset_search || '';
     });
-    const [sort_by, set_sort_by] = useState<LiveSortField>('upload_bytes');
+    const [sort_by, set_sort_by] = useState<LiveSortField>('started_at');
     const [paused, set_paused] = useState(false);
     const [visible_limit, set_visible_limit] = useState(INITIAL_VISIBLE_ROWS);
     const applied_nonce_ref = useRef(preset_nonce || 0);

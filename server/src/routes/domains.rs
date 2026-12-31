@@ -67,8 +67,8 @@ pub async fn list_domains(
         .map(str::trim)
         .filter(|val| !val.is_empty())
     {
-        None | Some("upload") => "upload".to_string(),
-        Some(valid @ ("download" | "req_count" | "upload_ratio" | "first_seen")) => {
+        None | Some("first_seen") => "first_seen".to_string(),
+        Some(valid @ ("upload" | "download" | "req_count" | "upload_ratio")) => {
             valid.to_string()
         }
         Some(other) => {
@@ -167,6 +167,7 @@ pub async fn list_domain_connections(
         return Err(AppError::BadRequest("page 必须大于等于 1".to_string()));
     }
     let page_size = params.page_size.unwrap_or(30).clamp(1, 100);
+    let snap = state.collector_state.read_snapshot();
     let geoip = state.geoip.clone();
 
     let data = state
@@ -175,6 +176,7 @@ pub async fn list_domain_connections(
             queries::query_paginated_connections_by_col(
                 conn,
                 &geoip,
+                &snap,
                 "host",
                 &host,
                 sort,

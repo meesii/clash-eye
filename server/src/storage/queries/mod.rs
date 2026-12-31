@@ -12,6 +12,7 @@ use chrono::{Days, Local, NaiveDate, TimeZone, Timelike};
 use rusqlite::{Connection, params};
 use serde::Serialize;
 
+use crate::collector::{CollectorSnapshot, ConnKind};
 use crate::error::AppError;
 use crate::geoip::{GeoInfo, GeoIpService};
 use crate::storage::schema::{
@@ -367,10 +368,11 @@ pub struct PaginatedConnectionLogs {
     pub items: Vec<ConnectionLogItem>,
 }
 
-/// 按域名或源设备 IP 分页查询 180 天完整历史连接明细（只读零副作用）。
+/// 按域名或源设备 IP 分页查询连接明细：将当前仍在保持的活跃长连接置顶展示，随后衔接 180 天已关闭历史记录（只读零副作用）。
 pub fn query_paginated_connections_by_col(
     conn: &Connection,
     geoip: &GeoIpService,
+    snapshot: &CollectorSnapshot,
     filter_col: &str,
     filter_val: &str,
     sort: ConnLogSort,
@@ -381,75 +383,143 @@ pub fn query_paginated_connections_by_col(
     let safe_size = page_size.clamp(1, 100);
     let offset = safe_page.saturating_sub(1).saturating_mul(safe_size);
 
-    let count_sql = match filter_col {
-        "host" => "SELECT COUNT(*) FROM connection_logs WHERE conn_kind = 'client' AND host = ?1",
-        _ => "SELECT COUNT(*) FROM connection_logs WHERE conn_kind = 'client' AND source_ip = ?1",
+    let is_host_filter = filter_col == "host";
+    let mut matching_live: Vec<_> = snapshot
+        .active_connections
+        .iter()
+        .filter(|item| {
+            item.conn_kind == ConnKind::Client
+                && if is_host_filter {
+                    item.host == filter_val
+                } else {
+                    item.source_ip == filter_val
+                }
+        })
+        .collect();
+
+    matching_live.sort_by(|left, right| match sort {
+        ConnLogSort::TimeDesc => right
+            .started_at
+            .cmp(&left.started_at)
+            .then_with(|| right.upload_bytes.cmp(&left.upload_bytes))
+            .then_with(|| left.conn_id.cmp(&right.conn_id)),
+        ConnLogSort::UploadDesc => right
+            .upload_bytes
+            .cmp(&left.upload_bytes)
+            .then_with(|| right.started_at.cmp(&left.started_at))
+            .then_with(|| left.conn_id.cmp(&right.conn_id)),
+        ConnLogSort::DownloadDesc => right
+            .download_bytes
+            .cmp(&left.download_bytes)
+            .then_with(|| right.started_at.cmp(&left.started_at))
+            .then_with(|| left.conn_id.cmp(&right.conn_id)),
+    });
+
+    let live_len = matching_live.len();
+
+    let count_sql = if is_host_filter {
+        "SELECT COUNT(*) FROM connection_logs WHERE conn_kind = 'client' AND host = ?1"
+    } else {
+        "SELECT COUNT(*) FROM connection_logs WHERE conn_kind = 'client' AND source_ip = ?1"
     };
     let total_raw: i64 = conn.query_row(count_sql, params![filter_val], |row| row.get(0))?;
-    let total = total_raw.max(0) as u64;
-
-    let where_col = if filter_col == "host" {
-        "host"
-    } else {
-        "source_ip"
-    };
-    let order_clause = match sort {
-        ConnLogSort::TimeDesc => "closed_at DESC, id DESC",
-        ConnLogSort::UploadDesc => "upload_bytes DESC, closed_at DESC, id DESC",
-        ConnLogSort::DownloadDesc => "download_bytes DESC, closed_at DESC, id DESC",
-    };
-
-    let sql = format!(
-        "SELECT
-             id, conn_id, capture_source, source_ip, source_port,
-             host, dst_ip, dst_port, network, rule, rule_payload,
-             group_name, node_name, provider_name,
-             upload_bytes, download_bytes, started_at, closed_at, process_name, process_path
-         FROM connection_logs
-         WHERE conn_kind = 'client' AND {where_col} = ?1
-         ORDER BY {order_clause}
-         LIMIT ?2 OFFSET ?3"
-    );
-
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(
-        params![filter_val, safe_size as i64, offset as i64],
-        |row| {
-            let host: String = row.get(5)?;
-            let dst_ip: String = row.get(6)?;
-            let geo = geoip
-                .lookup(&dst_ip)
-                .or_else(|| geoip.lookup(&host));
-
-            Ok(ConnectionLogItem {
-                id: row.get(0)?,
-                conn_id: row.get(1)?,
-                capture_source: row.get(2)?,
-                source_ip: row.get(3)?,
-                source_port: row.get::<_, i64>(4)?.clamp(0, u16::MAX as i64) as u16,
-                host,
-                dst_ip,
-                dst_port: row.get::<_, i64>(7)?.clamp(0, u16::MAX as i64) as u16,
-                network: row.get(8)?,
-                rule: row.get(9)?,
-                rule_payload: row.get(10)?,
-                group_name: row.get(11)?,
-                node_name: row.get(12)?,
-                provider_name: row.get(13)?,
-                upload_bytes: row.get::<_, i64>(14)?.max(0) as u64,
-                download_bytes: row.get::<_, i64>(15)?.max(0) as u64,
-                started_at: row.get(16)?,
-                closed_at: row.get(17)?,
-                process_name: row.get(18)?,
-                process_path: row.get(19)?,
-                geo,
-            })
-        },
-    )?;
+    let db_total = total_raw.max(0) as u64;
+    let total = (live_len as u64).saturating_add(db_total);
 
     let mut items = Vec::with_capacity(safe_size);
-    for row_res in rows {
-        items.push(row_res?);
+    let live_start = offset.min(live_len);
+    let live_end = offset.saturating_add(safe_size).min(live_len);
+    for (idx, live_conn) in matching_live[live_start..live_end].iter().enumerate() {
+        let global_live_idx = live_start + idx;
+        let geo = geoip
+            .lookup(&live_conn.dst_ip)
+            .or_else(|| geoip.lookup(&live_conn.host));
+        items.push(ConnectionLogItem {
+            id: -((global_live_idx + 1) as i64),
+            conn_id: live_conn.conn_id.clone(),
+            capture_source: "live_active".to_string(),
+            source_ip: live_conn.source_ip.clone(),
+            source_port: live_conn.source_port,
+            host: live_conn.host.clone(),
+            dst_ip: live_conn.dst_ip.clone(),
+            dst_port: live_conn.dst_port,
+            network: live_conn.network.clone(),
+            rule: live_conn.rule.clone(),
+            rule_payload: live_conn.rule_payload.clone(),
+            group_name: live_conn.group_name.clone(),
+            node_name: live_conn.node_name.clone(),
+            provider_name: live_conn.provider_name.clone(),
+            upload_bytes: live_conn.upload_bytes,
+            download_bytes: live_conn.download_bytes,
+            started_at: live_conn.started_at,
+            closed_at: 0,
+            process_name: live_conn.process_name.clone(),
+            process_path: live_conn.process_path.clone(),
+            geo,
+        });
+    }
+
+    let remaining_needed = safe_size.saturating_sub(items.len());
+    if remaining_needed > 0 {
+        let db_offset = offset.saturating_sub(live_len);
+        let where_col = if is_host_filter { "host" } else { "source_ip" };
+        let order_clause = match sort {
+            ConnLogSort::TimeDesc => "closed_at DESC, id DESC",
+            ConnLogSort::UploadDesc => "upload_bytes DESC, closed_at DESC, id DESC",
+            ConnLogSort::DownloadDesc => "download_bytes DESC, closed_at DESC, id DESC",
+        };
+
+        let sql = format!(
+            "SELECT
+                 id, conn_id, capture_source, source_ip, source_port,
+                 host, dst_ip, dst_port, network, rule, rule_payload,
+                 group_name, node_name, provider_name,
+                 upload_bytes, download_bytes, started_at, closed_at, process_name, process_path
+             FROM connection_logs
+             WHERE conn_kind = 'client' AND {where_col} = ?1
+             ORDER BY {order_clause}
+             LIMIT ?2 OFFSET ?3"
+        );
+
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(
+            params![filter_val, remaining_needed as i64, db_offset as i64],
+            |row| {
+                let host: String = row.get(5)?;
+                let dst_ip: String = row.get(6)?;
+                let geo = geoip
+                    .lookup(&dst_ip)
+                    .or_else(|| geoip.lookup(&host));
+
+                Ok(ConnectionLogItem {
+                    id: row.get(0)?,
+                    conn_id: row.get(1)?,
+                    capture_source: row.get(2)?,
+                    source_ip: row.get(3)?,
+                    source_port: row.get::<_, i64>(4)?.clamp(0, u16::MAX as i64) as u16,
+                    host,
+                    dst_ip,
+                    dst_port: row.get::<_, i64>(7)?.clamp(0, u16::MAX as i64) as u16,
+                    network: row.get(8)?,
+                    rule: row.get(9)?,
+                    rule_payload: row.get(10)?,
+                    group_name: row.get(11)?,
+                    node_name: row.get(12)?,
+                    provider_name: row.get(13)?,
+                    upload_bytes: row.get::<_, i64>(14)?.max(0) as u64,
+                    download_bytes: row.get::<_, i64>(15)?.max(0) as u64,
+                    started_at: row.get(16)?,
+                    closed_at: row.get(17)?,
+                    process_name: row.get(18)?,
+                    process_path: row.get(19)?,
+                    geo,
+                })
+            },
+        )?;
+
+        for row_res in rows {
+            items.push(row_res?);
+        }
     }
 
     Ok(PaginatedConnectionLogs {

@@ -40,21 +40,33 @@ const DeviceConnLogsBody = memo(function DeviceConnLogsBody({
     return (
         <tbody className="divide-y divide-border/70">
             {items.map((conn) => {
+                const is_live = conn.capture_source === 'live_active';
                 const is_short = conn.capture_source === 'ws_log_short';
                 const dst_raw = `${conn.dst_ip || conn.host}${conn.dst_port > 0 ? `:${conn.dst_port}` : ''}`;
                 const endpoint_line = `:${conn.source_port} → ${dst_raw}${conn.geo?.label ? ` · ${conn.geo.label}` : ''}`;
                 const node_label = conn.node_name || conn.rule || '—';
 
                 return (
-                    <tr key={conn.id} className="h-12 transition-colors hover:bg-muted/30">
+                    <tr
+                        key={conn.id}
+                        className={cn(
+                            'h-12 transition-colors',
+                            is_live ? 'bg-emerald-500/[0.045] hover:bg-emerald-500/[0.09]' : 'hover:bg-muted/30',
+                        )}
+                    >
                         <td className="px-3 py-1.5 align-middle whitespace-nowrap">
                             <div className="h-4 truncate font-mono text-[11px] leading-4 tabular-nums">
-                                {FormatTools.format_short_time(conn.closed_at || conn.started_at)}
+                                {FormatTools.format_short_time(is_live ? conn.started_at : conn.closed_at || conn.started_at)}
                             </div>
                             <div className="mt-0.5 flex h-4 items-center gap-1 leading-4">
                                 <span className="font-mono text-[10px] leading-none text-muted-foreground uppercase">
                                     {conn.network}
                                 </span>
+                                {is_live && (
+                                    <Badge variant="emerald" className="h-3.5 px-1 py-0 text-[10px] leading-none">
+                                        长连保持
+                                    </Badge>
+                                )}
                                 {is_short && (
                                     <Badge variant="amber" className="h-3.5 px-1 py-0 text-[10px] leading-none">
                                         &lt;1s短连

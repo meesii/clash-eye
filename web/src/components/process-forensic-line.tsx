@@ -2,55 +2,10 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { toast } from 'sonner';
 import { HoverTooltip, OverflowTooltip } from '@/components/ui/tooltip';
+import FormatTools from '@/lib/format';
 import StyleUtils from '@/lib/utils';
 
 const { cn } = StyleUtils;
-
-/**
- * 兼容 HTTPS 安全上下文与局域网 HTTP（如 `http://192.168.1.100:18888`）的剪贴板写入工具。
- * @param text 待复制的完整文本。
- * @returns 是否成功写入系统剪贴板。
- */
-async function copy_text_safely(text: string): Promise<boolean> {
-    if (typeof navigator !== 'undefined' && navigator.clipboard && window.isSecureContext) {
-        try {
-            await navigator.clipboard.writeText(text);
-            return true;
-        } catch {
-            // 回退至隐藏 textarea 复制方案
-        }
-    }
-
-    if (typeof document === 'undefined') {
-        return false;
-    }
-
-    const active_el = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.setAttribute('readonly', 'true');
-    textarea.style.position = 'fixed';
-    textarea.style.left = '-9999px';
-    textarea.style.top = '0';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-
-    let copied = false;
-    try {
-        textarea.focus();
-        textarea.select();
-        copied = document.execCommand('copy');
-    } catch {
-        copied = false;
-    } finally {
-        document.body.removeChild(textarea);
-        if (active_el && active_el.isConnected) {
-            active_el.focus({ preventScroll: true });
-        }
-    }
-
-    return copied;
-}
 
 interface ProcessForensicLineProps {
     process_name: string | null;
@@ -101,7 +56,8 @@ export function ProcessForensicLine({
     const handle_copy = async (event: MouseEvent<HTMLButtonElement>) => {
         event.stopPropagation();
         event.preventDefault();
-        const ok = await copy_text_safely(full_forensic_text);
+        const trigger_el = event.currentTarget;
+        const ok = await FormatTools.copy_text(full_forensic_text, trigger_el);
         if (!ok) {
             toast.error('复制失败，请检查浏览器剪贴板权限');
             return;

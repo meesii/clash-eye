@@ -196,10 +196,27 @@ impl CollectorRuntimeState {
     }
 
     pub fn read_snapshot(&self) -> CollectorSnapshot {
-        self.inner
+        let mut snap = self
+            .inner
             .read()
             .map(|guard| guard.clone())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Ok(hint_guard) = self.agent_hints.lock()
+            && !hint_guard.is_empty()
+        {
+            for conn in &mut snap.active_connections {
+                if conn.conn_kind == ConnKind::Client
+                    && conn.process_name.is_none()
+                    && let Some(hint) =
+                        hint_guard.get(&(conn.source_ip.clone(), conn.source_port))
+                    && hint.ts >= conn.started_at.saturating_sub(15)
+                {
+                    conn.process_name = Some(hint.process_name.clone());
+                    conn.process_path = hint.process_path.clone();
+                }
+            }
+        }
+        snap
     }
 
     /// 断开活跃连接后立即从内存实时视图中剔除已关闭的 `conn_id`，避免前端等待下一秒快照。

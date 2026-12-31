@@ -56,12 +56,15 @@ pub async fn get_device_detail(
         return Err(AppError::BadRequest("设备 IP 不能为空".to_string()));
     }
     let range = TimeRange::parse_detail(params.range.as_deref())?;
+    let snap = state.collector_state.read_snapshot();
     let geoip = state.geoip.clone();
     let now_ts = Utc::now().timestamp();
 
     let data = state
         .storage
-        .query(move |conn| queries::query_device_detail(conn, &geoip, &source_ip, range, now_ts))
+        .query(move |conn| {
+            queries::query_device_detail(conn, &geoip, &snap, &source_ip, range, now_ts)
+        })
         .await?;
 
     Ok(ApiResponse::ok(data))
@@ -83,6 +86,7 @@ pub async fn list_device_connections(
         return Err(AppError::BadRequest("page 必须大于等于 1".to_string()));
     }
     let page_size = params.page_size.unwrap_or(30).clamp(1, 100);
+    let snap = state.collector_state.read_snapshot();
     let geoip = state.geoip.clone();
 
     let data = state
@@ -91,6 +95,7 @@ pub async fn list_device_connections(
             queries::query_paginated_connections_by_col(
                 conn,
                 &geoip,
+                &snap,
                 "source_ip",
                 &source_ip,
                 sort,

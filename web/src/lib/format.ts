@@ -213,20 +213,78 @@ const FormatTools = {
     },
 
     /**
-     * 复制文本到系统剪贴板。
+     * 复制文本到系统剪贴板（同时兼容 HTTPS 安全上下文、非 HTTPS 局域网地址及 Radix Dialog/Sheet 焦点陷阱）。
      * @param text 待复制内容。
+     * @param anchor_el 触发按钮元素，用于将回退文本框挂载在当前对话框容器内部避免焦点被抢占。
      * @returns 复制成功返回 true。
      */
-    async copy_text(text: string): Promise<boolean> {
-        if (!navigator.clipboard) {
+    async copy_text(text: string, anchor_el?: HTMLElement | null): Promise<boolean> {
+        if (!text) {
             return false;
         }
+        if (typeof navigator !== 'undefined' && navigator.clipboard && window.isSecureContext) {
+            try {
+                await navigator.clipboard.writeText(text);
+                return true;
+            } catch {
+                // 继续走同步 copy 事件与内联 textarea 回退
+            }
+        }
+        if (typeof document === 'undefined') {
+            return false;
+        }
+
+        let wrote_via_clipboard_event = false;
+        const handle_copy_event = (copy_evt: ClipboardEvent) => {
+            if (copy_evt.clipboardData) {
+                copy_evt.clipboardData.setData('text/plain', text);
+                copy_evt.preventDefault();
+                wrote_via_clipboard_event = true;
+            }
+        };
+
+        const host_container = anchor_el?.closest('[role="dialog"]') ?? document.body;
+        const prev_focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.top = '0';
+        textarea.style.left = '0';
+        textarea.style.width = '2px';
+        textarea.style.height = '2px';
+        textarea.style.padding = '0';
+        textarea.style.border = 'none';
+        textarea.style.outline = 'none';
+        textarea.style.boxShadow = 'none';
+        textarea.style.background = 'transparent';
+        textarea.style.color = 'transparent';
+        textarea.style.userSelect = 'text';
+        textarea.style.webkitUserSelect = 'text';
+        host_container.appendChild(textarea);
+
+        document.addEventListener('copy', handle_copy_event, true);
+        let exec_ok = false;
+        let selection_len = 0;
         try {
-            await navigator.clipboard.writeText(text);
-            return true;
+            textarea.focus({ preventScroll: true });
+            textarea.select();
+            textarea.setSelectionRange(0, textarea.value.length);
+            selection_len = (textarea.selectionEnd ?? 0) - (textarea.selectionStart ?? 0);
+            exec_ok = document.execCommand('copy');
         } catch {
-            return false;
+            exec_ok = false;
+        } finally {
+            document.removeEventListener('copy', handle_copy_event, true);
+            if (textarea.parentNode) {
+                textarea.parentNode.removeChild(textarea);
+            }
+            if (prev_focused && prev_focused.isConnected) {
+                prev_focused.focus({ preventScroll: true });
+            }
         }
+
+        return wrote_via_clipboard_event || (exec_ok && selection_len > 0);
     },
 };
 
