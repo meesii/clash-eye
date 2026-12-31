@@ -112,7 +112,7 @@ pub fn spawn_system_tray(tx: Sender<TrayCommand>) -> TrayHandle {
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         nid.uCallbackMessage = WM_TRAY_CALLBACK;
         nid.hIcon = hicon;
-        write_wide_fixed(&mut nid.szTip, "clash-eye 进程取证 Agent");
+        write_wide_fixed(&mut nid.szTip, "Clash Eye Agent");
 
         let _ = Shell_NotifyIconW(NIM_ADD, &nid);
 

@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="web/public/logo-dark.svg" />
-    <img src="web/public/logo.svg" alt="clash-eye" height="64" />
+    <img src="web/public/logo.svg" alt="Clash Eye" height="64" />
   </picture>
 </p>
 
@@ -9,7 +9,7 @@
   面向 <strong>OpenWrt / Mihomo（OpenClash）</strong> 的 <strong>7×24 小时内网流量采集与安全审计平台</strong>
 </p>
 
-`clash-eye` 采用 **Rust 单二进制内嵌 React 19 前端** 架构，常态运行内存仅 **8–15 MB**，专为群晖 NAS 与家用/办公旁路服务器长期挂载设计——用于持续审计内网各设备的域名上传/下载/请求明细、发现潜伏木马（含 `python.exe` / `powershell.exe` 脚本型载荷）向陌生域名静默外传数据，并精准统计各订阅与出站节点的真实流量账单。
+**Clash Eye** 采用 **Rust 单二进制内嵌 React 19 前端** 架构，常态运行内存仅 **8–15 MB**，专为群晖 NAS 与家用/办公旁路服务器长期挂载设计——用于持续审计内网各设备的域名上传/下载/请求明细、发现潜伏木马（含 `python.exe` / `powershell.exe` 脚本型载荷）向陌生域名静默外传数据，并精准统计各订阅与出站节点的真实流量账单。
 
 ---
 
@@ -201,7 +201,7 @@ cargo build --release
 ```
 
 编译产物为单文件 `windows-agent\target\release\clash-eye-agent.exe`（无黑框窗口、内嵌 16–256px 18 档多尺寸高清图标）：
-1. 双击打开极简 `shadcn/ui` 风格设置小窗，填写群晖 `clash-eye` 服务地址与访问密钥，点击「**保存并测试**」；
+1. 双击打开 **WinUI 3（Windows 11 Mica 云母材质）** 风格设置小窗，填写群晖 **Clash Eye** 服务地址与访问密钥，点击「**保存并测试**」；
 2. 点击「**安装服务**」（自动弹出 Windows UAC 授权注册开机自启 `ClashEyeAgent` 系统服务），关闭窗口后可隐藏驻留系统托盘或直接退出界面交由后台服务 7×24 小时静默上报。
 
 ---

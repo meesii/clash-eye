@@ -28,7 +28,7 @@ export function EyeBrandMark({ className }: { className?: string }) {
                 xmlns="http://www.w3.org/2000/svg"
                 viewBox="0 0 100 100"
                 role="img"
-                aria-label="clash-eye"
+                aria-label="Clash Eye"
                 className={cn('shrink-0 dark:hidden', className)}
             >
                 <defs>
@@ -67,7 +67,7 @@ export function EyeBrandMark({ className }: { className?: string }) {
                 xmlns="http://www.w3.org/2000/svg"
                 viewBox="0 0 100 100"
                 role="img"
-                aria-label="clash-eye"
+                aria-label="Clash Eye"
                 className={cn('hidden shrink-0 dark:block', className)}
             >
                 <defs>
@@ -152,7 +152,7 @@ export const AppHeader = memo(function AppHeader({
                 <div className="flex min-w-0 items-center gap-2.5 sm:gap-3.5">
                     <div className="flex shrink-0 items-center gap-2">
                         <EyeBrandMark className="size-7" />
-                        <span className="hidden text-sm font-semibold tracking-tight sm:inline">clash-eye</span>
+                        <span className="hidden text-sm font-semibold tracking-tight sm:inline">Clash Eye</span>
                     </div>
 
                     <nav aria-label="审计工作台导航" className="inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-muted p-0.5">

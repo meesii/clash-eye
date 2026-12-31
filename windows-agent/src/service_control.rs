@@ -38,9 +38,9 @@ use crate::settings_store::{AgentSettings, load_settings, save_system_settings};
 use crate::socket_collector::{CollectorTelemetry, spawn_collector_worker};
 
 pub const SERVICE_NAME: &str = "ClashEyeAgent";
-const SERVICE_DISPLAY_NAME: &str = "clash-eye Windows Process Agent";
+const SERVICE_DISPLAY_NAME: &str = "Clash Eye Windows Process Agent";
 const SERVICE_DESC_TEXT: &str =
-    "7x24 socket-to-process & Python script command-line forensic reporter for clash-eye";
+    "7x24 socket-to-process & Python script command-line forensic reporter for Clash Eye";
 
 /// Windows 后台系统服务当前状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

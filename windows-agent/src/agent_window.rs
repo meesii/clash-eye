@@ -2,7 +2,7 @@ use std::mem::size_of;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, IconName, StyledExt as _, Theme, ThemeMode, ThemeRegistry,
@@ -19,12 +19,15 @@ use gpui_kit::component::{
 use gpui_kit::{
     App, AppContext as _, AsyncApp, Bounds, Context, Entity, Hsla, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, div, prelude::FluentBuilder as _, px, size,
+    WindowBackgroundAppearance, WindowBounds, WindowOptions, div, prelude::FluentBuilder as _, px,
+    rgb, size, transparent_black,
 };
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Dwm::{
-    DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
+    DWMWA_CAPTION_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DwmSetWindowAttribute,
 };
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GWL_STYLE, GetWindowLongW, GetWindowThreadProcessId, SW_HIDE, SW_RESTORE,
@@ -43,20 +46,57 @@ use crate::socket_collector::{CollectorTelemetry, verify_and_push_once};
 const BRAND_THEME_JSON: &str = include_str!("../assets/brand-theme.json");
 static THEME_BOOTSTRAPPED: AtomicBool = AtomicBool::new(false);
 
-/// 构造保留 Windows 原生标题栏、固定紧凑尺寸且禁止最大化的小窗参数。
+#[repr(C)]
+struct RtlOsVersionInfoW {
+    os_version_info_size: u32,
+    major_version: u32,
+    minor_version: u32,
+    build_number: u32,
+    platform_id: u32,
+    csd_version: [u16; 128],
+}
+
+/// 检测当前系统是否为支持原生 DWM Mica 云母材质的 Windows 11（Build >= 22621）。
+fn is_win11_mica_supported() -> bool {
+    static SUPPORTED: OnceLock<bool> = OnceLock::new();
+    *SUPPORTED.get_or_init(|| unsafe {
+        let ntdll: Vec<u16> = "ntdll.dll\0".encode_utf16().collect();
+        let hmod = GetModuleHandleW(ntdll.as_ptr());
+        if hmod.is_null() {
+            return false;
+        }
+        let Some(proc_addr) = GetProcAddress(hmod, b"RtlGetVersion\0".as_ptr()) else {
+            return false;
+        };
+        let rtl_get_version: unsafe extern "system" fn(*mut RtlOsVersionInfoW) -> i32 =
+            std::mem::transmute(proc_addr);
+        let mut info: RtlOsVersionInfoW = std::mem::zeroed();
+        info.os_version_info_size = size_of::<RtlOsVersionInfoW>() as u32;
+        rtl_get_version(&mut info) == 0 && info.build_number >= 22621
+    })
+}
+
+/// 构造 WinUI 3（Windows 11 Mica 云母材质）固定尺寸且禁止最大化的小窗参数。
 pub fn build_agent_window_options(cx: &App) -> WindowOptions {
+    let window_background = if is_win11_mica_supported() {
+        WindowBackgroundAppearance::MicaBackdrop
+    } else {
+        WindowBackgroundAppearance::Opaque
+    };
+
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(396.), px(312.)),
+            size(px(404.), px(344.)),
             cx,
         ))),
-        window_min_size: Some(size(px(396.), px(312.))),
+        window_min_size: Some(size(px(404.), px(344.))),
         titlebar: Some(TitlebarOptions {
-            title: Some("clash-eye Agent".into()),
+            title: Some("Clash Eye Agent".into()),
             appears_transparent: false,
             traffic_light_position: None,
         }),
+        window_background,
         is_movable: true,
         is_resizable: false,
         focus: true,
@@ -66,15 +106,15 @@ pub fn build_agent_window_options(cx: &App) -> WindowOptions {
     }
 }
 
-fn install_brand_theme(window: &mut Window, cx: &mut App) {
+fn install_winui_theme(window: &mut Window, cx: &mut App) {
     let _ = ThemeRegistry::global_mut(cx).load_themes_from_str(BRAND_THEME_JSON);
     let light = ThemeRegistry::global(cx)
         .themes()
-        .get("ClashEye Light")
+        .get("WinUI Light")
         .cloned();
     let dark = ThemeRegistry::global(cx)
         .themes()
-        .get("ClashEye Dark")
+        .get("WinUI Dark")
         .cloned();
     if let Some(light_cfg) = light {
         Theme::global_mut(cx).light_theme = light_cfg;
@@ -106,22 +146,19 @@ fn find_own_gpui_hwnd() -> Option<HWND> {
     }
 }
 
-fn hsla_to_colorref(color: Hsla) -> u32 {
-    let rgb = color.to_rgb();
-    let r = (rgb.r.clamp(0.0, 1.0) * 255.0).round() as u32;
-    let g = (rgb.g.clamp(0.0, 1.0) * 255.0).round() as u32;
-    let b = (rgb.b.clamp(0.0, 1.0) * 255.0).round() as u32;
-    (b << 16) | (g << 8) | r
-}
-
-/// 锁定窗口不可拖拽缩放与禁用双击标题栏最大化，并将原生标题栏颜色与主题实时同步。
-fn sync_native_window_chrome(bg: Hsla, fg: Hsla, is_dark: bool) {
+/// 锁定窗口不可拖拽缩放与禁用双击标题栏最大化，并将原生标题栏与 Windows 11 Mica 明暗材质同步。
+fn sync_native_window_chrome(is_dark: bool) {
     let Some(hwnd) = find_own_gpui_hwnd() else {
         return;
     };
     let dark_flag: i32 = if is_dark { 1 } else { 0 };
-    let caption_color: u32 = hsla_to_colorref(bg);
-    let text_color: u32 = hsla_to_colorref(fg);
+    let (caption_color, text_color): (u32, u32) = if is_win11_mica_supported() {
+        (DWMWA_COLOR_DEFAULT, DWMWA_COLOR_DEFAULT)
+    } else if is_dark {
+        (0x00202020, 0x00FFFFFF)
+    } else {
+        (0x00F3F3F3, 0x001A1A1A)
+    };
 
     unsafe {
         let style = GetWindowLongW(hwnd, GWL_STYLE);
@@ -193,7 +230,7 @@ pub struct AgentRuntimeContext {
     pub allow_quit_flag: Arc<AtomicBool>,
 }
 
-/// `clash-eye` Windows 连接与后台服务配置小窗（品牌蓝灰分层卡片设计）。
+/// `Clash Eye` Windows 连接与后台服务配置小窗（WinUI 3 / Mica Fluent 风格）。
 pub struct AgentWindowView {
     runtime: AgentRuntimeContext,
     server_url_input: Entity<InputState>,
@@ -216,7 +253,7 @@ impl AgentWindowView {
         cx: &mut Context<Self>,
     ) -> Self {
         if !THEME_BOOTSTRAPPED.swap(true, Ordering::Relaxed) {
-            install_brand_theme(window, cx);
+            install_winui_theme(window, cx);
         }
 
         let current_cfg = runtime
@@ -496,7 +533,7 @@ impl AgentWindowView {
         window.open_alert_dialog(cx, move |alert, _, _| {
             let entity_for_ok = entity.clone();
             alert
-                .width(px(336.))
+                .width(px(340.))
                 .centered()
                 .title("卸载后台服务？")
                 .description("卸载后开机将不再自动上报本机进程，本地连接配置会保留。")
@@ -517,12 +554,12 @@ impl AgentWindowView {
 
     fn render_connection_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
-            .p_3()
-            .gap_2p5()
+            .p_3p5()
+            .gap_3()
             .rounded(cx.theme().radius_lg)
             .border_1()
             .border_color(cx.theme().border)
-            .bg(cx.theme().popover)
+            .bg(cx.theme().group_box)
             .child(
                 v_flex()
                     .gap_1p5()
@@ -606,13 +643,13 @@ impl AgentWindowView {
             .rounded(cx.theme().radius_lg)
             .border_1()
             .border_color(cx.theme().border)
-            .bg(cx.theme().popover)
+            .bg(cx.theme().group_box)
             .child(
                 h_flex()
                     .justify_between()
                     .gap_3()
-                    .px_3()
-                    .py_2p5()
+                    .px_3p5()
+                    .py_3()
                     .child(
                         v_flex()
                             .flex_1()
@@ -625,7 +662,7 @@ impl AgentWindowView {
                         h_flex().gap_1p5().map(|row| match svc_state {
                             ServiceStatusKind::NotInstalled => row.child(
                                 Button::new("install-service-btn")
-                                    .secondary()
+                                    .outline()
                                     .loading(self.is_service_busy)
                                     .label("安装服务")
                                     .on_click(cx.listener(|this, _, window, cx| {
@@ -635,7 +672,7 @@ impl AgentWindowView {
                             ServiceStatusKind::Stopped => row
                                 .child(
                                     Button::new("start-service-btn")
-                                        .secondary()
+                                        .outline()
                                         .loading(self.is_service_busy)
                                         .label("启动")
                                         .on_click(cx.listener(|this, _, window, cx| {
@@ -655,7 +692,7 @@ impl AgentWindowView {
                             ServiceStatusKind::Running | ServiceStatusKind::Transitioning => row
                                 .child(
                                     Button::new("restart-service-btn")
-                                        .secondary()
+                                        .outline()
                                         .loading(self.is_service_busy)
                                         .label("重启")
                                         .on_click(cx.listener(|this, _, window, cx| {
@@ -688,18 +725,13 @@ impl AgentWindowView {
                         }),
                     ),
             )
-            .child(
-                div()
-                    .h(px(1.))
-                    .w_full()
-                    .bg(cx.theme().border.opacity(0.75)),
-            )
+            .child(div().h(px(1.)).w_full().bg(cx.theme().border))
             .child(
                 h_flex()
                     .justify_between()
                     .gap_3()
-                    .px_3()
-                    .py_2()
+                    .px_3p5()
+                    .py_2p5()
                     .child(
                         div()
                             .text_xs()
@@ -832,24 +864,31 @@ impl Render for AgentWindowView {
         let is_dark = cx.theme().is_dark();
         if self.last_synced_dark != Some(is_dark) {
             self.last_synced_dark = Some(is_dark);
-            sync_native_window_chrome(
-                cx.theme().background,
-                cx.theme().foreground,
-                is_dark,
-            );
+            sync_native_window_chrome(is_dark);
         }
+
+        let root_bg: Hsla = if is_win11_mica_supported() {
+            transparent_black()
+        } else if is_dark {
+            rgb(0x202020).into()
+        } else {
+            rgb(0xF3F3F3).into()
+        };
 
         v_flex()
             .size_full()
             .justify_between()
-            .px_3p5()
-            .pt_2()
-            .pb_3()
-            .gap_2p5()
-            .bg(cx.theme().background)
+            .px_4()
+            .pt_2p5()
+            .pb_4()
+            .bg(root_bg)
             .text_color(cx.theme().foreground)
-            .child(self.render_connection_card(cx))
-            .child(self.render_service_card(cx))
+            .child(
+                v_flex()
+                    .gap_2p5()
+                    .child(self.render_connection_card(cx))
+                    .child(self.render_service_card(cx)),
+            )
             .child(self.render_footer(cx))
     }
 }

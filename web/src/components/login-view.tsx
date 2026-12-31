@@ -52,7 +52,7 @@ export function LoginView({ dark, on_toggle_theme, expired_notice, on_success }:
             <div className="w-full max-w-[348px] space-y-6">
                 <div className="flex flex-col items-center text-center">
                     <EyeBrandMark className="mb-3 size-11" />
-                    <h1 className="text-lg font-semibold tracking-tight">clash-eye</h1>
+                    <h1 className="text-lg font-semibold tracking-tight">Clash Eye</h1>
                     <p className="mt-1 text-xs text-muted-foreground">OpenWrt / Mihomo 流量采集与安全审计</p>
                 </div>
 

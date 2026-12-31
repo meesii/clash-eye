@@ -168,7 +168,7 @@ const ApiClient = {
             if (error instanceof DOMException && error.name === 'AbortError') {
                 return { code: -1, msg: '请求已取消', data: null };
             }
-            return { code: 50300, msg: '无法连接 clash-eye 服务，请检查网络或容器状态', data: null };
+            return { code: 50300, msg: '无法连接 Clash Eye 服务，请检查网络或容器状态', data: null };
         }
     },
 
