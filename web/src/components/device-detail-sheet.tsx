@@ -3,6 +3,7 @@ import { ArrowUpRight, ChevronLeft, ChevronRight, Loader2, RefreshCw, Save } fro
 import { toast } from 'sonner';
 import { HourlyBarChart } from '@/components/mini-chart';
 import { GeoFlagIcon, format_geo_tooltip } from '@/components/country-flag';
+import { ProcessForensicLine } from '@/components/process-forensic-line';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -43,7 +44,6 @@ const DeviceConnLogsBody = memo(function DeviceConnLogsBody({
                 const dst_raw = `${conn.dst_ip || conn.host}${conn.dst_port > 0 ? `:${conn.dst_port}` : ''}`;
                 const endpoint_line = `:${conn.source_port} → ${dst_raw}${conn.geo?.label ? ` · ${conn.geo.label}` : ''}`;
                 const node_label = conn.node_name || conn.rule || '—';
-                const proc_label = `进程: ${conn.process_name || '—'}`;
 
                 return (
                     <tr key={conn.id} className="h-12 transition-colors hover:bg-muted/30">
@@ -84,14 +84,12 @@ const DeviceConnLogsBody = memo(function DeviceConnLogsBody({
                         </td>
                         <td className="px-2.5 py-1.5 align-middle text-[11px]">
                             <OverflowTooltip text={node_label} className="h-4 leading-4 text-foreground" />
-                            <OverflowTooltip
-                                text={proc_label}
-                                tooltip_text={conn.process_path || proc_label}
-                                always={Boolean(conn.process_path)}
-                                className={cn(
-                                    'mt-0.5 h-4 font-mono leading-4',
-                                    conn.process_name ? 'text-foreground/80' : 'text-muted-foreground',
-                                )}
+                            <ProcessForensicLine
+                                process_name={conn.process_name}
+                                process_path={conn.process_path}
+                                display_prefix="进程: "
+                                empty_text="进程: —"
+                                className="mt-0.5"
                             />
                         </td>
                         <td className="px-3 py-1.5 text-right align-middle font-mono text-[11px] whitespace-nowrap tabular-nums">

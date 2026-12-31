@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { CountryFlag, format_geo_tooltip } from '@/components/country-flag';
+import { ProcessForensicLine } from '@/components/process-forensic-line';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -183,25 +184,12 @@ const LiveConnectionRow = memo(function LiveConnectionRow({
                 >
                     <OverflowTooltip text={has_dev_alias ? item.device_alias : '未命名设备'} />
                 </button>
-                <OverflowTooltip
-                    text={
-                        item.process_name
-                            ? item.process_name
-                            : `${item.source_ip}${item.source_port > 0 ? `:${item.source_port}` : ''}`
-                    }
-                    tooltip_text={
-                        item.process_name
-                            ? [
-                                  `源地址: ${item.source_ip}${item.source_port > 0 ? `:${item.source_port}` : ''}`,
-                                  item.process_path || `进程: ${item.process_name}`,
-                              ].join('\n')
-                            : undefined
-                    }
-                    always={Boolean(item.process_name)}
-                    className={cn(
-                        'mt-0.5 h-4 font-mono text-[11px] leading-4 tabular-nums',
-                        item.process_name ? 'text-foreground/80' : 'text-muted-foreground',
-                    )}
+                <ProcessForensicLine
+                    process_name={item.process_name}
+                    process_path={item.process_path}
+                    empty_text={`${item.source_ip}${item.source_port > 0 ? `:${item.source_port}` : ''}`}
+                    extra_header={`源地址: ${item.source_ip}${item.source_port > 0 ? `:${item.source_port}` : ''}`}
+                    className="mt-0.5 tabular-nums"
                 />
             </td>
 
