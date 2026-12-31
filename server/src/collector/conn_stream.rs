@@ -109,6 +109,8 @@ impl ActiveConnState {
             upload_speed_bps: self.last_upload_speed_bps,
             download_speed_bps: self.last_download_speed_bps,
             started_at: self.started_at,
+            process_name: self.process_name.clone(),
+            process_path: self.process_path.clone(),
         }
     }
 }
@@ -304,6 +306,17 @@ fn process_snapshot(
                 existing.host = parsed.host;
                 existing.host_from_ip_fallback = false;
             }
+            if existing.conn_kind == ConnKind::Client
+                && existing.process_name.is_none()
+                && let Some((hint_name, hint_path)) = runtime_state.lookup_agent_process_hint(
+                    &existing.source_ip,
+                    existing.source_port,
+                    existing.started_at,
+                )
+            {
+                existing.process_name = Some(hint_name);
+                existing.process_path = hint_path;
+            }
 
             let delta_up = raw_conn.upload.saturating_sub(existing.last_upload);
             let delta_down = raw_conn.download.saturating_sub(existing.last_download);
@@ -405,6 +418,21 @@ fn process_snapshot(
                 });
             }
 
+            let (init_proc_name, init_proc_path) =
+                if parsed.conn_kind == ConnKind::Client && parsed.process_name.is_none() {
+                    if let Some((hint_name, hint_path)) = runtime_state.lookup_agent_process_hint(
+                        &parsed.source_ip,
+                        parsed.source_port,
+                        parsed.started_at,
+                    ) {
+                        (Some(hint_name), hint_path)
+                    } else {
+                        (None, None)
+                    }
+                } else {
+                    (parsed.process_name, parsed.process_path)
+                };
+
             active_conns.insert(
                 raw_conn.id.clone(),
                 ActiveConnState {
@@ -428,8 +456,8 @@ fn process_snapshot(
                     last_download: raw_conn.download,
                     last_upload_speed_bps: up_speed,
                     last_download_speed_bps: down_speed,
-                    process_name: parsed.process_name,
-                    process_path: parsed.process_path,
+                    process_name: init_proc_name,
+                    process_path: init_proc_path,
                     seen_in_tick: true,
                 },
             );

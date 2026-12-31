@@ -41,7 +41,7 @@ function TooltipContent({ className, sideOffset = 6, children, ...props }: Compo
                 data-slot="tooltip-content"
                 sideOffset={sideOffset}
                 className={cn(
-                    'z-[70] max-w-[360px] break-all rounded-md bg-primary px-2.5 py-1.5 text-[11px] leading-snug font-medium text-primary-foreground shadow-md',
+                    'z-[70] max-w-[420px] break-all whitespace-pre-wrap rounded-md bg-primary px-2.5 py-1.5 text-[11px] leading-snug font-medium text-primary-foreground shadow-md',
                     className,
                 )}
                 {...props}
@@ -140,7 +140,7 @@ function FloatingTooltipBubble({
                 top: `${coords.top}px`,
                 visibility: coords.ready ? 'visible' : 'hidden',
             }}
-            className="pointer-events-none z-[70] max-w-[360px] break-all rounded-md bg-primary px-2.5 py-1.5 text-[11px] leading-snug font-medium text-primary-foreground shadow-md"
+            className="pointer-events-none z-[70] max-w-[420px] break-all whitespace-pre-wrap rounded-md bg-primary px-2.5 py-1.5 text-[11px] leading-snug font-medium text-primary-foreground shadow-md"
         >
             {children}
         </div>,

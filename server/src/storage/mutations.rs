@@ -227,7 +227,7 @@ pub fn update_settings_in_tx(
     Ok(())
 }
 
-/// 在单事务内将 Windows Agent 上报的本地连接四元组按 `source_ip + source_port + started_at ± 5s` 回填至 `connection_logs`。
+/// 在单事务内将 Windows Agent 上报的本地端口进程信息回填至 `connection_logs`（兼容短连接与持续打开的长连接）。
 pub fn backfill_agent_sockets_in_tx(
     tx: &Transaction<'_>,
     source_ip: &str,
@@ -237,27 +237,31 @@ pub fn backfill_agent_sockets_in_tx(
         return Ok(0);
     }
 
-    // 使用 BETWEEN 区间谓词可直接命中复合索引 idx_conn_logs_src_port(source_ip, source_port, started_at) 第三列。
+    // 使用 BETWEEN 区间谓词可直接命中复合索引 idx_conn_logs_src_port(source_ip, source_port, started_at) 第三列，
+    // 同时约束 closed_at >= ts - 15 确保不会误改同一临时端口更早以前已关闭的旧连接。
     let mut stmt = tx.prepare(
         "UPDATE connection_logs
          SET process_name = ?1,
              process_path = ?2
          WHERE source_ip = ?3
            AND source_port = ?4
-           AND started_at BETWEEN ?5 AND ?6",
+           AND started_at BETWEEN ?5 AND ?6
+           AND closed_at >= ?7",
     )?;
 
     let mut updated_total = 0usize;
     for item in hints {
-        let min_ts = item.ts.saturating_sub(5);
-        let max_ts = item.ts.saturating_add(5);
+        let min_started = item.ts.saturating_sub(86_400);
+        let max_started = item.ts.saturating_add(15);
+        let min_closed = item.ts.saturating_sub(15);
         let rows = stmt.execute(params![
             item.process_name,
             item.process_path,
             source_ip,
             item.source_port as i64,
-            min_ts,
-            max_ts,
+            min_started,
+            max_started,
+            min_closed,
         ])?;
         updated_total = updated_total.saturating_add(rows);
     }

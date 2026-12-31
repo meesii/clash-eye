@@ -1,8 +1,14 @@
-# clash-eye
+<p align="center">
+  <img src="web/public/logo.png" alt="clash-eye logo" width="96" height="96" />
+</p>
 
-面向 **OpenWrt / Mihomo（OpenClash）** 的 **7×24 小时内网流量采集与安全审计平台**。
+<h1 align="center">clash-eye</h1>
 
-`clash-eye` 采用 **Rust 单二进制内嵌 React 19 前端** 架构，常态运行内存仅 **8–15 MB**，专为群晖 NAS 与家用/办公旁路服务器长期挂载设计——用于持续审计内网各设备的域名上传/下载/请求明细、发现潜伏木马向陌生域名静默外传数据，并精准统计各订阅与出站节点的真实流量账单。
+<p align="center">
+  面向 <strong>OpenWrt / Mihomo（OpenClash）</strong> 的 <strong>7×24 小时内网流量采集与安全审计平台</strong>
+</p>
+
+`clash-eye` 采用 **Rust 单二进制内嵌 React 19 前端** 架构，常态运行内存仅 **8–15 MB**，专为群晖 NAS 与家用/办公旁路服务器长期挂载设计——用于持续审计内网各设备的域名上传/下载/请求明细、发现潜伏木马（含 `python.exe` / `powershell.exe` 脚本型载荷）向陌生域名静默外传数据，并精准统计各订阅与出站节点的真实流量账单。
 
 ---
 
@@ -27,6 +33,9 @@
 - **轻量、批量落盘与自维护存储**
     - SQLite 开启 WAL 模式，高频采集在内存聚合后按 **5 秒或 500 条** 批量单事务提交，保护 NAS 机械硬盘与 SSD 寿命。
     - 内置每小时滚动清理协程，按「**保留天数上限（默认 180 天）+ 数据库硬水位（默认 8 GB）**」自动分批回收最旧的 `connection_logs`，聚合统计表 `hourly_stats` 与域名画像 `domain_profiles` 永久保留。
+- **Windows 进程与 `python.exe` 脚本深度取证伴生端（`windows-agent`）**
+    - 纯 Rust + **GPUI (`gpui-kit`)** 原生硬件加速桌面配置工作台，内置 **Windows 系统托盘** 与一键 UAC 提权注册/启停/卸载 `LocalSystem` 后台系统服务（无需记忆任何命令行）。
+    - 自动从解释器进程（`python.exe` / `pythonw.exe` / `node.exe` / `powershell.exe` / `cmd.exe` / `rundll32.exe` 等）的完整启动命令行中提炼真实脚本与载荷（如 `python.exe · sync.py`、`-m http.client`、`-c <inline>`），并向上回溯 **3 层父进程唤醒链**（如 `svchost.exe → cmd.exe → pythonw.exe`），在 Web 实时连接与历史取证抽屉悬停即可查看完整路径、启动参数与父进程链。
 - **专注审计，安全只读边界**
     - 不修改路由器配置、不切节点、不重载规则；仅在「实时连接」页提供面向异常连接处置的 **单条断连 / 按域名一键全断** 能力。
 
@@ -183,13 +192,25 @@ cargo build --release
 
 编译产物位于 `target/release/clash-eye`（Windows 下为 `target\release\clash-eye.exe`）。复制 `config.example.toml` 为 `config.toml`（已被 `.gitignore` 忽略）并填入本地路由器测试地址后直接运行即可。
 
+### 编译 Windows 桌面伴生端（`windows-agent`）
+
+```powershell
+cd windows-agent
+cargo build --release
+```
+
+编译产物为单文件 `windows-agent\target\release\clash-eye-agent.exe`（无黑框窗口、内嵌多尺寸矢量图标）：
+1. 双击打开 GPUI 配置窗口，填写群晖 `clash-eye` 服务地址与密码，点击「**保存并测试连接**」；
+2. 点击「**安装并启动后台服务**」（自动弹出 Windows UAC 授权注册开机自启 `ClashEyeAgent` 服务），关闭窗口后可驻留系统托盘或完全退出界面交由后台服务 7×24 小时静默上报；
+3. 切换至窗口内「**实时进程嗅探**」标签页可本机实时检视所有出站套接字的进程名、脚本路径、命令行参数与父进程唤醒链。
+
 ---
 
 ## 目录结构
 
 ```text
 clash-eye/
-├── Cargo.toml                 # Rust 工程与依赖定义
+├── Cargo.toml                 # 服务端 Rust 工程与依赖定义
 ├── Dockerfile                 # 多阶段构建（Node 前端打包 -> Rust 编译 -> Debian Slim 运行时）
 ├── docker-compose.yml         # 容器编排模板
 ├── config.example.toml        # 配置文件模板
@@ -205,13 +226,22 @@ clash-eye/
 │       ├── mihomo/            # Mihomo REST 客户端与节点订阅/跳板拓扑缓存
 │       ├── routes/            # /api/v1/* REST 接口与内嵌前端 SPA 静态服务
 │       └── storage/           # SQLite WAL Schema、聚合查询与 180 天/8 GB 滚动清理
-└── web/
-    ├── vite.config.ts         # 前端分包配置与离线 SVG 国旗构建插件
+├── web/
+│   ├── public/                # 品牌 LOGO 与 SVG Favicon
+│   ├── vite.config.ts         # 前端分包配置与离线 SVG 国旗构建插件
+│   └── src/
+│       ├── components/        # 顶栏、3D 实时地球、双色图表、三大取证抽屉与基础 UI 组件
+│       ├── hooks/             # 主题切换与后台标签页可见性节能轮询 Hook
+│       ├── lib/               # API 客户端（含内存 SWR 缓存）、格式化工具与强类型契约
+│       └── pages/             # 概览、域名、设备、订阅账单、实时连接五大工作台
+└── windows-agent/
+    ├── assets/                # 多尺寸透明圆角 .ico 与高清品牌图标资源
     └── src/
-        ├── components/        # 顶栏、3D 实时地球、双色图表、三大取证抽屉与基础 UI 组件
-        ├── hooks/             # 主题切换与后台标签页可见性节能轮询 Hook
-        ├── lib/               # API 客户端（含内存 SWR 缓存）、格式化工具与强类型契约
-        └── pages/             # 概览、域名、设备、订阅账单、实时连接五大工作台
+        ├── agent_window.rs    # GPUI (gpui-kit) 配置管理与实时进程嗅探桌面窗口
+        ├── tray_host.rs       # 原生 Win32 系统托盘图标与右键快捷服务菜单
+        ├── service_control.rs # Windows SCM 系统服务安装/启停/卸载与 UAC 提权执行
+        ├── process_inspector.rs # 进程路径、NtQuery 完整命令行、Python 脚本提炼与父进程链
+        └── socket_collector.rs  # 150ms 内核套接字增量扫描与 2 秒批量上报
 ```
 
 ---

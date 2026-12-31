@@ -182,6 +182,7 @@ export interface ConnectionLogItem {
     started_at: number;
     closed_at: number;
     process_name: string | null;
+    process_path: string | null;
     geo: GeoInfo | null;
 }
 
@@ -355,6 +356,8 @@ export interface LiveConnectionItem {
     upload_speed_bps: number;
     download_speed_bps: number;
     started_at: number;
+    process_name: string | null;
+    process_path: string | null;
     geo: GeoInfo | null;
 }
 

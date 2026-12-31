@@ -160,6 +160,7 @@ pub struct ConnectionLogItem {
     pub started_at: i64,
     pub closed_at: i64,
     pub process_name: Option<String>,
+    pub process_path: Option<String>,
     pub geo: Option<Arc<GeoInfo>>,
 }
 
@@ -403,7 +404,7 @@ pub fn query_paginated_connections_by_col(
              id, conn_id, capture_source, source_ip, source_port,
              host, dst_ip, dst_port, network, rule, rule_payload,
              group_name, node_name, provider_name,
-             upload_bytes, download_bytes, started_at, closed_at, process_name
+             upload_bytes, download_bytes, started_at, closed_at, process_name, process_path
          FROM connection_logs
          WHERE conn_kind = 'client' AND {where_col} = ?1
          ORDER BY {order_clause}
@@ -440,6 +441,7 @@ pub fn query_paginated_connections_by_col(
                 started_at: row.get(16)?,
                 closed_at: row.get(17)?,
                 process_name: row.get(18)?,
+                process_path: row.get(19)?,
                 geo,
             })
         },

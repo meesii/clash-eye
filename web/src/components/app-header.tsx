@@ -24,20 +24,37 @@ export function EyeBrandMark({ className }: { className?: string }) {
     return (
         <svg
             xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 32 32"
+            viewBox="0 0 64 64"
             fill="none"
             role="img"
             aria-label="clash-eye"
             className={cn('shrink-0', className)}
         >
-            <rect width="32" height="32" rx="8" className="fill-primary" />
+            <rect x="2" y="2" width="60" height="60" rx="15" className="fill-primary" />
             <path
-                d="M5.5 16C7.9 11.1 11.6 8.7 16 8.7C20.4 8.7 24.1 11.1 26.5 16C24.1 20.9 20.4 23.3 16 23.3C11.6 23.3 7.9 20.9 5.5 16Z"
+                d="M21 15.5C24.3 12.7 28.0 11.3 32 11.3C36.0 11.3 39.7 12.7 43 15.5"
                 className="stroke-primary-foreground"
-                strokeWidth="2"
+                strokeWidth="3.2"
+                strokeLinecap="round"
+            />
+            <path
+                d="M21 48.5C24.3 51.3 28.0 52.7 32 52.7C36.0 52.7 39.7 51.3 43 48.5"
+                className="stroke-primary-foreground"
+                strokeWidth="3.2"
+                strokeLinecap="round"
+            />
+            <path
+                d="M10.5 32C15.5 23.2 23.2 18.8 32 18.8C40.8 18.8 48.5 23.2 53.5 32C48.5 40.8 40.8 45.2 32 45.2C23.2 45.2 15.5 40.8 10.5 32Z"
+                className="stroke-primary-foreground"
+                strokeWidth="3.3"
                 strokeLinejoin="round"
             />
-            <circle cx="16" cy="16" r="3.5" className="fill-primary-foreground" />
+            <circle cx="32" cy="32" r="12.2" className="stroke-primary-foreground" strokeWidth="2.8" />
+            <line x1="32" y1="16.2" x2="32" y2="23.2" className="stroke-primary-foreground" strokeWidth="2.8" strokeLinecap="round" />
+            <line x1="32" y1="40.8" x2="32" y2="47.8" className="stroke-primary-foreground" strokeWidth="2.8" strokeLinecap="round" />
+            <line x1="16.2" y1="32" x2="23.2" y2="32" className="stroke-primary-foreground" strokeWidth="2.8" strokeLinecap="round" />
+            <line x1="40.8" y1="32" x2="47.8" y2="32" className="stroke-primary-foreground" strokeWidth="2.8" strokeLinecap="round" />
+            <circle cx="32" cy="32" r="4.2" className="fill-primary-foreground" />
         </svg>
     );
 }

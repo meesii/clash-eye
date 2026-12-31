@@ -74,7 +74,12 @@ const DomainConnLogsBody = memo(function DomainConnLogsBody({ items }: { items: 
                             <OverflowTooltip text={node_label} className="h-4 leading-4 text-foreground" />
                             <OverflowTooltip
                                 text={proc_label}
-                                className="mt-0.5 h-4 font-mono leading-4 text-muted-foreground"
+                                tooltip_text={conn.process_path || proc_label}
+                                always={Boolean(conn.process_path)}
+                                className={cn(
+                                    'mt-0.5 h-4 font-mono leading-4',
+                                    conn.process_name ? 'text-foreground/80' : 'text-muted-foreground',
+                                )}
                             />
                         </td>
                         <td className="px-3 py-1.5 text-right align-middle font-mono text-[11px] whitespace-nowrap tabular-nums">

@@ -754,6 +754,8 @@ async fn live_disconnect_agent_sockets_backfill_and_static_spa_fallback() {
                 upload_speed_bps: 1024,
                 download_speed_bps: 128,
                 started_at: now_ts - 10,
+                process_name: None,
+                process_path: None,
             },
             LiveConnectionItem {
                 conn_id: "live-good-2".to_string(),
@@ -775,6 +777,8 @@ async fn live_disconnect_agent_sockets_backfill_and_static_spa_fallback() {
                 upload_speed_bps: 0,
                 download_speed_bps: 4096,
                 started_at: now_ts - 2,
+                process_name: None,
+                process_path: None,
             },
             LiveConnectionItem {
                 conn_id: "live-tunnel-3".to_string(),
@@ -800,6 +804,8 @@ async fn live_disconnect_agent_sockets_backfill_and_static_spa_fallback() {
                 upload_speed_bps: 1024,
                 download_speed_bps: 4096,
                 started_at: now_ts - 10,
+                process_name: None,
+                process_path: None,
             },
         ],
     );

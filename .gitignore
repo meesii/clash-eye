@@ -1,6 +1,8 @@
 /target/
+/windows-agent/target/
 /data/
 /docs/
+/.agents/
 /config.toml
 *.db
 *.db-wal

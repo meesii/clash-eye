@@ -55,6 +55,8 @@ pub struct LiveConnectionView {
     pub upload_speed_bps: u64,
     pub download_speed_bps: u64,
     pub started_at: i64,
+    pub process_name: Option<String>,
+    pub process_path: Option<String>,
     pub geo: Option<Arc<GeoInfo>>,
 }
 
@@ -398,6 +400,17 @@ pub async fn list_live_connections(
             .geoip
             .lookup(&conn.dst_ip)
             .or_else(|| state.geoip.lookup(&conn.host));
+        let (process_name, process_path) = if conn.process_name.is_some() {
+            (conn.process_name, conn.process_path)
+        } else if conn.conn_kind == ConnKind::Client {
+            state
+                .collector_state
+                .lookup_agent_process_hint(&conn.source_ip, conn.source_port, conn.started_at)
+                .map(|(name, path)| (Some(name), path))
+                .unwrap_or((None, None))
+        } else {
+            (None, None)
+        };
 
         if let Some(ref needle) = search_needle {
             let matched = conn.host.to_ascii_lowercase().contains(needle)
@@ -408,6 +421,12 @@ pub async fn list_live_connections(
                 || conn.group_name.to_lowercase().contains(needle)
                 || conn.provider_name.to_ascii_lowercase().contains(needle)
                 || conn.rule_payload.to_ascii_lowercase().contains(needle)
+                || process_name
+                    .as_ref()
+                    .is_some_and(|val| val.to_lowercase().contains(needle))
+                || process_path
+                    .as_ref()
+                    .is_some_and(|val| val.to_lowercase().contains(needle))
                 || dialer_chain
                     .iter()
                     .any(|hop| hop.to_lowercase().contains(needle))
@@ -440,6 +459,8 @@ pub async fn list_live_connections(
             upload_speed_bps: conn.upload_speed_bps,
             download_speed_bps: conn.download_speed_bps,
             started_at: conn.started_at,
+            process_name,
+            process_path,
             geo,
         });
     }

@@ -113,6 +113,8 @@ pub struct LiveConnectionItem {
     pub upload_speed_bps: u64,
     pub download_speed_bps: u64,
     pub started_at: i64,
+    pub process_name: Option<String>,
+    pub process_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -223,7 +225,7 @@ impl CollectorRuntimeState {
         guard.active_tunnel_count = tunnel_count;
     }
 
-    /// 记录二期 Windows Agent 上报的本地端口进程映射，并返回命中的当前活跃连接条数。
+    /// 记录 Windows Agent 上报的本地端口进程映射，立即同步至当前活跃连接视图并返回命中的活跃连接条数。
     pub fn apply_agent_socket_hints(
         &self,
         source_ip: &str,
@@ -234,35 +236,39 @@ impl CollectorRuntimeState {
             return 0;
         }
 
+        let mut latest_by_port: HashMap<u16, &AgentSocketHint> =
+            HashMap::with_capacity(hints.len());
         if let Ok(mut hint_guard) = self.agent_hints.lock() {
             hint_guard.retain(|_, item| now_ts.saturating_sub(item.ts) <= AGENT_HINT_TTL_SECS);
             for hint in hints {
-                if hint_guard.len() >= MAX_AGENT_HINTS {
-                    break;
+                latest_by_port.insert(hint.source_port, hint);
+                if hint_guard.len() < MAX_AGENT_HINTS
+                    || hint_guard.contains_key(&(source_ip.to_string(), hint.source_port))
+                {
+                    hint_guard.insert((source_ip.to_string(), hint.source_port), hint.clone());
                 }
-                hint_guard.insert((source_ip.to_string(), hint.source_port), hint.clone());
             }
         }
 
-        let Ok(snap_guard) = self.inner.read() else {
+        let Ok(mut snap_guard) = self.inner.write() else {
             return 0;
         };
         let mut matched = 0usize;
-        for hint in hints {
-            let hit = snap_guard.active_connections.iter().any(|conn| {
-                conn.conn_kind == ConnKind::Client
-                    && conn.source_ip == source_ip
-                    && conn.source_port == hint.source_port
-                    && (conn.started_at - hint.ts).abs() <= 5
-            });
-            if hit {
+        for conn in &mut snap_guard.active_connections {
+            if conn.conn_kind == ConnKind::Client
+                && conn.source_ip == source_ip
+                && let Some(hint) = latest_by_port.get(&conn.source_port)
+                && hint.ts >= conn.started_at.saturating_sub(15)
+            {
+                conn.process_name = Some(hint.process_name.clone());
+                conn.process_path = hint.process_path.clone();
                 matched += 1;
             }
         }
         matched
     }
 
-    /// 在活跃连接关闭落盘前尝试回填 Agent 上报的进程名与进程路径（时间窗口 `±5s`）。
+    /// 按 `(source_ip, source_port)` 查询活跃或刚关闭连接的进程名与取证详情（兼容长连接与 `±15s` 时钟偏差）。
     pub fn lookup_agent_process_hint(
         &self,
         source_ip: &str,
@@ -274,7 +280,7 @@ impl CollectorRuntimeState {
         }
         let guard = self.agent_hints.lock().ok()?;
         let hint = guard.get(&(source_ip.to_string(), source_port))?;
-        if (started_at - hint.ts).abs() <= 5 {
+        if hint.ts >= started_at.saturating_sub(15) {
             Some((hint.process_name.clone(), hint.process_path.clone()))
         } else {
             None
